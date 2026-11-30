@@ -5,22 +5,21 @@
 #
 # Released under GNU GENERAL PUBLIC LICENSE v3. (Use at your own risk)
 #
+# Modified 2026 by Christophe Veber for minigte
+# (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
+#   - same ffmpeg/ffprobe command names on all platforms
+#
 
 import subprocess
 import re
 import json
-import platform
 from collections import namedtuple
 
 Version = namedtuple('Version', ['major', 'medium', 'minor'])
 
 def default_fftools():
-    if platform.system() == 'Windows':
-        ffmpeg, ffprobe = "ffmpeg.exe", "ffprobe.exe"
-    else:
-        ffmpeg, ffprobe = "ffmpeg", "ffprobe"
-
-    return ffmpeg, ffprobe
+    # Resolved via PATH; on Windows, ".exe" is appended automatically.
+    return "ffmpeg", "ffprobe"
 
 
 class FFMpegTools:

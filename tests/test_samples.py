@@ -1,6 +1,7 @@
 from pathlib import Path
-from gopro2gpx import gopro2gpx
+from minigte import cli
 import os
+import shutil
 import pytest
 
 dir_path = os.path.dirname(os.path.realpath(__file__)) + '/'
@@ -9,12 +10,12 @@ dir_path = os.path.dirname(os.path.realpath(__file__)) + '/'
 class Args(object):
     def __init__(self):
         self.binary = False
+        self.dump = False
         self.skip = False
         self.skip_dop = False
         self.dop_limit = 2000
         self.verbose = 0
-        self.files = []
-        self.outputfile = None
+        self.file = None
         self.gpx = False
         self.kml = False
         self.csv = False
@@ -26,45 +27,60 @@ class Args(object):
                                         'hero06+ble.bin',
                                         'hero06.bin',
                                         'hero07.bin',
-                                        pytest.param('hero11.bin', marks=pytest.mark.xfail(reason='GPS9 change')),
+                                        'hero11.bin',
                                         'hero13.bin',
                                         'karma.bin'])
 def test_sample_set(tmp_path: Path, sample_bin: str):
 
-    samples_dir = dir_path + '../samples/'
+    samples_dir = Path(dir_path) / '..' / 'samples'
+    sample_path = (samples_dir / sample_bin).resolve()
 
-    output_file_prefix = sample_bin.replace('.bin', '')
-    
+    # Outputs are written next to the input file, so work on a copy in tmp_path
+    # to avoid overwriting the reference files in samples/.
+    input_path = tmp_path / sample_bin
+    shutil.copyfile(sample_path, input_path)
+
     args = Args()
-    args.files = [os.path.normpath(samples_dir + sample_bin)]
-    args.outputfile = os.path.normpath(tmp_path / output_file_prefix)
+    args.file = str(input_path)
     args.binary = True
-    args.verbose = 2    # leading to output of the bin file we already use as sample data
-    start_bin_filename = args.files[0]
-    result_bin_filename = os.path.normpath(tmp_path / (output_file_prefix + '.00.bin'))
-    expected_gpx_filename = start_bin_filename.replace('.bin','.gpx')
-    result_gpx_filename = os.path.normpath(tmp_path / (output_file_prefix + '.gpx'))
-    expected_kml_filename = expected_gpx_filename.replace('.gpx', '.kml')
-    result_kml_filename = result_gpx_filename.replace('.gpx', '.kml')
-    expected_csv_filename = expected_gpx_filename.replace('.gpx', '.csv')
-    result_csv_filename = result_gpx_filename.replace('.gpx', '.csv')
-    gopro2gpx.main_core(args)
-    
-    # Check output bin file
-    s0 = open(start_bin_filename, 'rb').read()
-    s1 = open(result_bin_filename, 'rb').read()
-    assert s0 == s1,f'{sample_bin} bin'
+    cli.main_core(args)
 
-    # Check output gpx file
-    s0 = open(expected_gpx_filename, 'r').read()
-    s1 = open(result_gpx_filename, 'r').read()
-    assert s0 == s1,f'{sample_bin} gpx'        
-    # Check output kml file
-    s0 = open(expected_kml_filename, 'r').read()
-    s1 = open(result_kml_filename, 'r').read()
-    assert s0 == s1,f'{sample_bin} kml'
+    for ext in ('gpx', 'kml', 'csv'):
+        expected = sample_path.with_suffix('.' + ext).read_text(encoding='utf-8')
+        result = input_path.with_suffix('.' + ext).read_text(encoding='utf-8')
+        assert expected == result, f'{sample_bin} {ext}'
 
-    # Check output csv file
-    s0 = open(expected_csv_filename, 'r').read()
-    s1 = open(result_csv_filename, 'r').read()
-    assert s0 == s1,f'{sample_bin} csv'
+
+def test_output_prefix_strips_mp4_suffix(tmp_path: Path, monkeypatch):
+    sample_path = (Path(dir_path) / '..' / 'samples' / 'hero06.bin').resolve()
+    video = tmp_path / 'GX010159.MP4'
+    video.write_bytes(b'')  # content is irrelevant: telemetry reading is stubbed
+
+    monkeypatch.setattr(cli.gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
+                        lambda self, fname: sample_path.read_bytes())
+
+    args = Args()
+    args.file = str(video)
+    cli.main_core(args)
+
+    for ext in ('gpx', 'kml', 'csv'):
+        assert (tmp_path / f'GX010159.{ext}').exists(), ext
+    assert not (tmp_path / 'GX010159.bin').exists()
+
+
+def test_dump_writes_only_bin(tmp_path: Path, monkeypatch):
+    sample_path = (Path(dir_path) / '..' / 'samples' / 'hero06.bin').resolve()
+    video = tmp_path / 'GX010159.MP4'
+    video.write_bytes(b'')
+
+    monkeypatch.setattr(cli.gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
+                        lambda self, fname: sample_path.read_bytes())
+
+    args = Args()
+    args.file = str(video)
+    args.dump = True
+    cli.main_core(args)
+
+    assert (tmp_path / 'GX010159.bin').read_bytes() == sample_path.read_bytes()
+    for ext in ('gpx', 'kml', 'csv'):
+        assert not (tmp_path / f'GX010159.{ext}').exists(), ext

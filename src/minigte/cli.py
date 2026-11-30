@@ -7,35 +7,26 @@
 #
 # Released under GNU GENERAL PUBLIC LICENSE v3. (Use at your own risk)
 #
+# Modified 2026 by Christophe Veber for minigte
+# (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
+#   - renamed from gopro2gpx.py; package renamed to minigte
+#   - removed GUI mode (--gui) and PyInstaller support
+#   - output files written as UTF-8; messages in English
+#   - single input file; output prefix derived from the input filename
+#   - -d/--dump writes the raw telemetry to <file>.bin (formerly done by -vv)
+#
 
 
 import argparse
-import array
-import os
-import platform
-import re
-import struct
-import subprocess
-import sys
-import time
-from collections import namedtuple
 import datetime
+from pathlib import Path
 
-# Función para obtener la ruta correcta en modo normal o frozen (PyInstaller onefile)
-def resource_path(relative_path):
-    """
-    Obtiene la ruta absoluta al recurso, ya sea en modo normal o frozen.
-    """
-    base_path = getattr(sys, '_MEIPASS', os.path.abspath("."))
-    return os.path.join(base_path, relative_path)
-
-# Importar módulos del paquete
 from .config import setup_environment
 from .ffmpegtools import FFMpegTools
 from . import fourCC
 from . import gpmf
 from . import gpshelper
-from . import VERSION
+from . import __version__ as VERSION
 
 def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
     """
@@ -133,7 +124,7 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                 gpsdata = fourCC.GPS9Data._make(retdata)
                 target_date = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=gpsdata.days_since_2000)
                 time_of_day = datetime.timedelta(seconds=gpsdata.secs_since_midnight)
-                gps_time = (target_date + time_of_day) - datetime.timedelta(seconds=3600) - datetime.timedelta(seconds=timeShift)
+                gps_time = (target_date + time_of_day) - datetime.timedelta(seconds=timeShift)
                 if start_time is None:
                     start_time = gps_time
                 p = gpshelper.GPSPoint(gpsdata.lat, gpsdata.lon, gpsdata.alt, gps_time, gpsdata.speed, 'GPS9')
@@ -182,10 +173,11 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
 
 
 def parseArgs():
-    version_text = f"gopro2gpx version {VERSION}"
+    version_text = f"minigte version {VERSION}"
     parser = argparse.ArgumentParser()
     parser.add_argument("-v", "--verbose", help="increase output verbosity", action="count")
     parser.add_argument("-b", "--binary", help="read data from bin file", action="store_true")
+    parser.add_argument("-d", "--dump", help="only dump the raw gpmd telemetry of the MP4 file to <file>.bin", action="store_true", default=False)
     parser.add_argument("-s", "--skip", help="Skip bad points (GPSFIX=0)", action="store_true", default=False)
     parser.add_argument("--skip-dop", help="Skip high Dilution of Precision points (GPSP>X)", action="store_true", default=False)
     parser.add_argument("--dop-limit", help="Dilution of Precision limit", default=2000, type=int)
@@ -193,46 +185,40 @@ def parseArgs():
     parser.add_argument("--gpx", help="Generate only GPX output", action="store_true", default=False)
     parser.add_argument("--kml", help="Generate only KML output", action="store_true", default=False)
     parser.add_argument("--csv", help="Generate only CSV output", action="store_true", default=False)
-    # Opción para modo GUI
-    parser.add_argument("--gui", help="Run in GUI mode (do not exit after file generation)", action="store_true", default=False)
-    parser.add_argument("--version", help="show the gopro2gpx version and exit", action="version", version=version_text)
-    parser.add_argument("files", help="Video file or binary metadata dump", nargs='+')
-    parser.add_argument("outputfile", help="output file prefix. Builds KML, GPX y CSV by default")
-    return parser.parse_args()
+    parser.add_argument("--version", help="show the minigte version and exit", action="version", version=version_text)
+    parser.add_argument("file", help="Video file (.mp4) or binary metadata dump (with -b). "
+                        "Output files are written next to it, with the suffix replaced by .kml, .gpx and .csv")
+    args = parser.parse_args()
+    if args.dump and args.binary:
+        parser.error("-d/--dump reads an MP4 file and cannot be combined with -b/--binary")
+    return args
 
 def main_core(args):
-    # Aseguramos que args.gui exista
-    if not hasattr(args, 'gui'):
-        args.gui = False
-
     config = setup_environment(args)
     
-    files = args.files
-    output_file = args.outputfile
+    input_path = Path(args.file)
+    # Strip the suffix (.mp4/.MP4, or .bin with -b) and keep the directory
+    output_file = str(input_path.with_suffix(''))
     ffmpegtools = FFMpegTools(ffprobe=config.ffprobe_cmd, ffmpeg=config.ffmpeg_cmd)
-    data = []
-    for num, filename in enumerate(files):
-        reader = gpmf.GpmfFileReader(ffmpegtools, verbose=config.verbose)
-        if not args.binary:
-            raw_data = reader.readRawTelemetryFromMP4(filename)
-        else:
-            raw_data = reader.readRawTelemetryFromBinary(filename)
-        if config.verbose == 2:
-            binary_filename = f"{output_file}.{num:02d}.bin"
-            print("Creating output file for binary data: %s" % binary_filename)
-            with open(binary_filename, "wb") as f:
-                f.write(raw_data)
-        data += gpmf.parseStream(raw_data, config.verbose)
+    reader = gpmf.GpmfFileReader(ffmpegtools, verbose=config.verbose)
+    if not args.binary:
+        raw_data = reader.readRawTelemetryFromMP4(args.file)
+    else:
+        raw_data = reader.readRawTelemetryFromBinary(args.file)
+    if args.dump:
+        binary_filename = f"{output_file}.bin"
+        with open(binary_filename, "wb") as f:
+            f.write(raw_data)
+        print("Binary telemetry file created: %s" % binary_filename)
+        return
+    data = gpmf.parseStream(raw_data, config.verbose)
 
     points, start_time, device_name = BuildGPSPoints(data, skip=args.skip, skipDop=args.skip_dop, dopLimit=args.dop_limit, timeShift=args.time_shift)
     if len(points) == 0:
-        print("Can't create file. No GPS info in %s. Exiting" % args.files)
-        if not args.gui:
-            sys.exit(0)
-        else:
-            return
+        print("Can't create file. No GPS info in %s. Exiting" % args.file)
+        return
 
-    # Determinar cuántos formatos se solicitaron; si ninguno, se generan los tres.
+    # Count requested formats; if none were requested, generate all three.
     num_formats = 0
     if args.gpx: num_formats += 1
     if args.kml: num_formats += 1
@@ -240,35 +226,29 @@ def main_core(args):
     if num_formats == 0:
         num_formats = 3
 
-    # Generar KML si se solicitó o si se generan todos
+    # Generate KML if requested or generating all
     if args.kml or num_formats == 3:
         kml = gpshelper.generate_KML(points)
-        with open(f"{output_file}.kml", "w") as fd:
+        with open(f"{output_file}.kml", "w", encoding="utf-8") as fd:
             fd.write(kml)
-        print("Archivo KML generado: {}.kml".format(output_file))
-        if (args.kml and not args.gpx and not args.csv) and (not args.gui):
-            sys.exit()
+        print("KML file created: {}.kml".format(output_file))
 
-    # Generar GPX si se solicitó o si se generan todos
+    # Generate GPX if requested or generating all
     if args.gpx or num_formats == 3:
         gpx = gpshelper.generate_GPX(points, start_time, trk_name=device_name)
-        with open(f"{output_file}.gpx", "w") as fd:
+        with open(f"{output_file}.gpx", "w", encoding="utf-8") as fd:
             fd.write(gpx)
-        print("Archivo GPX generado: {}.gpx".format(output_file))
-        if (args.gpx and not args.kml and not args.csv) and (not args.gui):
-            sys.exit()
+        print("GPX file created: {}.gpx".format(output_file))
 
-    # Generar CSV si se solicitó o si se generan todos
+    # Generate CSV if requested or generating all
     if args.csv or num_formats == 3:
         csv_data = gpshelper.generate_CSV(points, start_time, trk_name=device_name)
-        with open(f"{output_file}.csv", "w", newline='') as fd:
+        with open(f"{output_file}.csv", "w", newline='', encoding="utf-8") as fd:
             fd.write(csv_data)
-        print("Archivo CSV generado: {}.csv".format(output_file))
-    # En modo GUI, simplemente retornamos sin llamar a sys.exit().
+        print("CSV file created: {}.csv".format(output_file))
 
 def main():
     args = parseArgs()
-    args.gui = getattr(args, 'gui', False)
     main_core(args)
 
 if __name__ == "__main__":

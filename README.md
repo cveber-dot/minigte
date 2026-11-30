@@ -1,73 +1,27 @@
-# Updates
 
-* Added support for CSV export format. Now it's created along the gpx and kml formats.
-* Added support for Gopro13 (labels: `'CSCM', 'PRJT', 'LOGS', 'GPS '`).
-* Fixed the non-unicode fourCC labels with `ERRU` label (empty).
-* Added support for 18Hz resolution in `GPS5` fourCC, to fix (#PR23,#PR17)[https://github.com/juanmcasillas/gopro2gpx/pull/24]. Thanks to (JimmyS83)[https://github.com/JimmyS83] for spot the problem.
-* Fixed a new problem with the version strings, thanks to (hdnh2006)[https://github.com/hdnh2006].
-* Fixed a problem in stream['id'] using stream['index'] instead. Thanks to (hdnh2006)[https://github.com/hdnh2006] for spot the problem.
-* Added support for "new" and "old" version strings for `ffmpeg`:
-* GUI interface created with the Tkinter library is included. Version in English and Spanish language
-* Added icon for Windows executable
-* File "instalador.spec" was added with instructions to create the executable for windows through pyinstaller.
-* File config.py, gopro2gpx.py, gpshelper.py was updated to ensure the functionality of the Windows executable
+# About minigte
 
-```python
-#
-# manage old format, and new formats here. Examples
-#
-# ffmpeg version N-109745-g7d49fef8b4 Copyright (c) 2000-2023 the FFmpeg developers
-# Version(major=4, medium=109745, minor=0)
-# ffmpeg version N-109674-gc0bc804e55-20230127 Copyright (c) 2000-2023 the FFmpeg developers
-# Version(major=109674, medium='gc0bc804e55', minor=20230127)
-# ffmpeg version 2023-01-25-git-2c3107c3e9-essentials_build-www.gyan.dev Copyright (c) 2000-2023 the FFmpeg developers
-# Version(major=2023, medium=1, minor=25)
-# ffmpeg version 4.3.1 Copyright (c) 2000-2020 the FFmpeg developers
-# Version(major=4, medium=3, minor=1)
-# ffmpeg version 2.1.3 Copyright (c) 2000-2020 the FFmpeg developers
-# Version(major=2, medium=1, minor=3)
-```
+`minigte` is a fork of [gopro2gpx](https://github.com/juanmcasillas/gopro2gpx) => Kudos to [Juan M. Casillas](https://github.com/juanmcasillas)!
 
+minigte (Mini GoPro Telemetry Extractor) is a Python script that parses a GoPro gpmd stream and extracts the telemetry data into a GPX (and kml) file.
 
-* Added support for legacy versions of ffmpeg. If ffmpeg version is lower than 4.4 use the standard output format; else, uses the json format (contributed by [alycda](https://github.com/juanmcasillas/gopro2gpx/issues/13#issuecomment-832080667)).
-* Fixed regexp to support new formats (contributed by [sbwilli3](https://github.com/juanmcasillas/gopro2gpx/issues/13#issuecomment-1136660302))
-* Added label 'FSKP' (contributed by [designer2k2](https://github.com/juanmcasillas/gopro2gpx/issues/20#issue-942464545))
-
-# About gopro2gpx
-
-Python script that parses the gpmd stream for GOPRO moov track (MP4) and extract the GPS info into a GPX (and kml) file.
-
-Tested on a GoPro7, but it should work on any camera above the GoPro5.
-
-Tested on Windows7 and MacOS Sierra.
-
-I always like to print some additional info overlaying my action videos. These overlays will show data about speed, elevation,
-gps info, and so on. I started a project wrotten on python 2.7 that works fine. gets a `gpx` track file, a `mp4` file and some
-configuration, and builds an overlay with the data:
-
-* [Python Overlay 1.0](https://www.youtube.com/watch?v=Fg8Sf4fPCwY)
-* [Python Overlay 2.0](https://www.youtube.com/watch?v=SGQ2KWcBtwY)
-
-Recently, I bought a Gopro7 black, that supports GPS inside the camera. Gopro's [Quik](https://es.shop.gopro.com/softwareandapp/quik-%7C-desktop/Quik-Desktop.html)
-allows you to process the metadata stored along the videos, and show it as an overlay. I want to extract the data from the `MP4` file, so I start to read about in
-the web. The data is stored in a format called **GPMF*, you can get all the info in this repo [https://github.com/gopro/gpmf-parser](https://github.com/gopro/gpmf-parser).
-Also, there are some implementations in **go**. Check this repo [https://github.com/stilldavid/gopro-utils/](https://github.com/stilldavid/gopro-utils/).
-
-My idea is process the file in python, extract the data, and build a file in a known format. I generate *kml* and *gpx*.
+Tested on a GoPro 11, GoPro 13 Black and GoPro Mission 1.
 
 # Dependencies
 
-* [Python3](https://www.python.org/download/releases/3.0/)
-* [uv](https://docs.astral.sh/uv/)
-* [FFmpeg and FFprobe binaries](https://www.ffmpeg.org/download.html)
+* [Python](https://www.python.org/downloads/) 3.12 or newer (no third-party runtime packages needed)
+* [FFmpeg and FFprobe binaries](https://www.ffmpeg.org/download.html), required for MP4 files and for `-b` binary dumps
+* [pip](https://pip.pypa.io/); 25.1 or newer only for installing the dev tools with `--group dev`
 * Valid MP4 with GPS data inside. Record something with your cam.
 
 # Installation
 
-1. Create the environment and install the project:
+1. Create a virtual environment and install the project:
 
    ```sh
-   uv sync
+   python -m venv .venv
+   source .venv/bin/activate        # Windows: .venv\Scripts\activate
+   python -m pip install -e .
    ```
 
 2. Ensure you have **FFmpeg** and **FFprobe** installed in your system.
@@ -76,8 +30,8 @@ My idea is process the file in python, extract the data, and build a file in a k
 
    The configuration file is located in:
 
-   - Windows: `%APPDATA%\gopro2gpx\gopro2gpx.conf`
-   - Unix (Linux, Mac): `$HOME/.config/gopro2gpx.conf` (`$XDG_CONFIG_HOME/gopro2gpx.conf` to be exact)
+   - Windows: `%APPDATA%\minigte\minigte.conf`
+   - macOS and Linux: `$XDG_CONFIG_HOME/minigte.conf` (defaults to `~/.config/minigte.conf`)
 
    The configuration file has to look like this:
 
@@ -90,62 +44,72 @@ My idea is process the file in python, extract the data, and build a file in a k
 4. The script can then be invoked with
 
    ```shell
-   uv run gopro2gpx
+   minigte
    ```
 
    or
 
    ```shell
-   uv run python -m gopro2gpx
+   python -m minigte
    ```
 
-   E.g. to run it on the example data (skip bad points, show the labels debug, create `hero6.kml` and `hero6.gpx` files):
+   E.g. to run it on a video (skip bad points, show the labels debug). This creates `GH010159.kml`, `GH010159.gpx` and `GH010159.csv` next to the video:
 
    ```shell
-   uv run gopro2gpx -s -vvv samples/hero6.mp4 hero6
-   ```
-
-   Start the Qt GUI (auto language from system locale, or override with `--lang en|es`):
-
-   ```shell
-   uv run gopro2gpx-gui
+   minigte -s -vvv videos/GH010159.MP4
    ```
 
 5. With custom path for FFMPEG
 
    ```
    export PATH=$PATH:/usr/local/opt/ffmpeg/bin
-   uv run gopro2gpx -vvv samples/8/GH010159.MP4 output.bin
+   minigte -vvv videos/GH010159.MP4
    ```
 
 # Arguments and options
 
 ```
-% uv run gopro2gpx --help
-usage: gopro2gpx [-h] [-v] [-b] [-s] file outputfile
+% minigte --help
+usage: minigte [-h] [-v] [-b] [-d] [-s] [--skip-dop] [--dop-limit DOP_LIMIT]
+               [--time-shift TIME_SHIFT] [--gpx] [--kml] [--csv] [--version]
+               file
 
 positional arguments:
-  file           Video file or binary metadata dump
-  outputfile     output file. builds KML and GPX
+  file                  Video file (.mp4) or binary metadata dump (with -b).
+                        Output files are written next to it, with the suffix
+                        replaced by .kml, .gpx and .csv
 
-optional arguments:
-  -h, --help     show this help message and exit
-  -v, --verbose  increase output verbosity
-  -b, --binary   read data from bin file
-  -s, --skip     Skip bad points (GPSFIX=0)
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         increase output verbosity
+  -b, --binary          read data from bin file
+  -d, --dump            only dump the raw gpmd telemetry of the MP4 file to
+                        <file>.bin
+  -s, --skip            Skip bad points (GPSFIX=0)
+  --skip-dop            Skip high Dilution of Precision points (GPSP>X)
+  --dop-limit DOP_LIMIT
+                        Dilution of Precision limit
+  --time-shift TIME_SHIFT
+                        Shift Timestamps by X seconds
+  --gpx                 Generate only GPX output
+  --kml                 Generate only KML output
+  --csv                 Generate only CSV output
+  --version             show the minigte version and exit
 ```
 
-* `file`: Gopro MP4 file or binary file with the gpmd dump.
-* `outputfile`: Dump the GPS info into `outputfile.kml` and `outputfile.gpx`. Don't use extension.
+* `file`: GoPro MP4 file, or binary file with the gpmd dump (with `-b`). Only one file is accepted.
+  The output files are written in the same directory, using the input filename with its suffix stripped:
+  `GH010159.MP4` produces `GH010159.kml`, `GH010159.gpx` and `GH010159.csv`.
 * `-v`, `-vv`, `-vvv`: Verbose mode.
   * Level 1 (`-v`) - show addition info
-  * Level 2 (`-vv`) - dumps the `gpmd` track info files called `<outputfile>.XX.bin`
-    * Here `XX` is an integer: `00`, `01`, `02`, etc, indicating this binary is from the zero offset n-th input file
+  * Level 2 (`-vv`) - same as level 1
   * Level 3 (`-vvv`) - shows the low-level parsing label data
+* `-d`: dump the raw `gpmd` track of the MP4 file to `<file>.bin` (e.g. `GH010159.MP4` produces `GH010159.bin`), without creating the KML, GPX and CSV files. Cannot be combined with `-b`.
+  The `.bin` file can later be processed with `-b`: `minigte -b GH010159.bin`.
 * `-b`: read the data from a binary dump fo the gpmd track istead of the MP4 video. Useful for testing, so I don't need to move big MP4 files.
 * `-s`: skip "bad" GPS points. When `GPSFIX=0` (no GPS satellite signal received) GPS data is unacurrate. Ignore these points.
 
-# How to get "accurate" GPS data in your GoPro  [**IMPORTANT**]
+# How to get "accurate" GPS data in your GoPro
 
 Follow these steps:
 
@@ -261,18 +225,26 @@ please extract the raw data and send me them (see [extracting data](#extracting-
 
 ## Test harnesses
 
-[Pytest](https://docs.pytest.org/) test harnesses exist in the `tests` directory. Install dev dependencies with `uv sync --group dev`, then run:
+[Pytest](https://docs.pytest.org/) test harnesses exist in the `tests` directory. Install dev dependencies with `python -m pip install --group dev` (pip 25.1 or newer), then run:
 
 ```sh
-uv run pytest
+python -m pytest
 ```
 
 # Status and future work
 
-Currently, `gopro2gpx` generates *hard-formatted* `kml`, and a useful `gpx` file. But:
+Currently, `minigte` generates *hard-formatted* `kml`, and a useful `gpx` file. But:
 
 - Not all tags are parsed. see `fourCC.skip_labels` and `fourCC.labels` for more info.
 - The are a little error detecting code.
 - Karma drone GPS info has been infered from debug. Maybe the `SYST` label is parsed wrong.
 - `UNIT` labels are parsed hardcoded.
 - Need `ffmpeg` and `ffprobe` to extract the data.
+
+# License
+
+Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
+
+`minigte` is a modified version of [gopro2gpx](https://github.com/juanmcasillas/gopro2gpx)
+by Juan M. Casillas, which is released under GPL v3. Modified source files carry a
+notice describing the changes and their date.
