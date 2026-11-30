@@ -217,10 +217,10 @@ information and time, based on `SYST` and `GPRI` labels. I did my best trying to
 please extract the raw data and send me them (see [extracting data](#extracting-the-binary-gps-data-from-mp4)).
 
 * fusion ![Fusion](doc/fusion.png "Fusion")
-* hero5 ![Fusion](doc/hero5.png "Fusion")
-* hero6 (all the points) ![Fusion](doc/hero6_noskip.png "Fusion")
-* hero6 (only `GPSFIX!=0`) ![Fusion](doc/hero6_skip.png "Fusion")
-* karma ![Fusion](doc/karma.png "Fusion")
+* hero5 ![Hero5](doc/hero5.png "Hero5")
+* hero6 (all the points) ![Hero6, all points](doc/hero6_noskip.png "Hero6, all points")
+* hero6 (only `GPSFIX!=0`) ![Hero6, only GPSFIX!=0](doc/hero6_skip.png "Hero6, only GPSFIX!=0")
+* karma ![Karma](doc/karma.png "Karma")
 * Gopro7 ![Gopro7](doc/gopro7.png "Gopro7")
 
 ## Test harnesses
