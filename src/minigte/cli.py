@@ -14,6 +14,8 @@
 #   - output files written as UTF-8; messages in English
 #   - single input file; output prefix derived from the input filename
 #   - -d/--dump writes the raw telemetry to <file>.bin (formerly done by -vv)
+#   - BuildGPSPoints returns its statistics; printing moved to print_stats()
+#   - parseArgs()/main() accept an argv list (unit-testable)
 #
 
 
@@ -30,9 +32,10 @@ from . import __version__ as VERSION
 
 def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
     """
-    Procesa los datos extraídos y genera una lista de puntos GPS.
+    Build the list of GPS points from the parsed KLV records.
 
-    [Sin cambios en esta función...]
+    Returns (points, start_time, device_name, stats), where stats is a dict
+    counting points by outcome: ok, badfix, badfixskip, empty, baddop, baddopskip.
     """
     points = []
     start_time = None
@@ -157,9 +160,16 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                 print("GPSP change to %s [%s]" % (d.data, fourCC.LabelGPSP.xlate(d.data)))
             GPSP = d.data
 
+    if timeShift > 0:
+        start_time = start_time - datetime.timedelta(seconds=timeShift)
+    return (points, start_time, DVNM, stats)
+
+
+def print_stats(stats, device_name, dopLimit=2000, timeShift=0):
+    """Print the summary of a BuildGPSPoints() run."""
     print("-- stats -----------------")
     total_points = sum(stats.values())
-    print("Device: %s" % DVNM)
+    print("Device: %s" % device_name)
     print("- Ok:              %5d" % stats['ok'])
     print("- GPSFIX=0 (bad):  %5d (skipped: %d)" % (stats['badfix'], stats['badfixskip']))
     print("- GPSP>%4d (bad): %5d (skipped: %d)" % (dopLimit, stats['baddop'], stats['baddopskip']))
@@ -168,11 +178,10 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
     print("--------------------------")
     if timeShift > 0:
         print(f"Timestamp shifted: {timeShift}s")
-        start_time = start_time - datetime.timedelta(seconds=timeShift)
-    return (points, start_time, DVNM)
 
 
-def parseArgs():
+def parseArgs(argv=None):
+    """Parse command-line arguments (from sys.argv when argv is None)."""
     version_text = f"minigte version {VERSION}"
     parser = argparse.ArgumentParser()
     parser.add_argument("-v", "--verbose", help="increase output verbosity", action="count")
@@ -188,7 +197,7 @@ def parseArgs():
     parser.add_argument("--version", help="show the minigte version and exit", action="version", version=version_text)
     parser.add_argument("file", help="Video file (.mp4) or binary metadata dump (with -b). "
                         "Output files are written next to it, with the suffix replaced by .kml, .gpx and .csv")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.dump and args.binary:
         parser.error("-d/--dump reads an MP4 file and cannot be combined with -b/--binary")
     return args
@@ -213,7 +222,8 @@ def main_core(args):
         return
     data = gpmf.parseStream(raw_data, config.verbose)
 
-    points, start_time, device_name = BuildGPSPoints(data, skip=args.skip, skipDop=args.skip_dop, dopLimit=args.dop_limit, timeShift=args.time_shift)
+    points, start_time, device_name, stats = BuildGPSPoints(data, skip=args.skip, skipDop=args.skip_dop, dopLimit=args.dop_limit, timeShift=args.time_shift)
+    print_stats(stats, device_name, dopLimit=args.dop_limit, timeShift=args.time_shift)
     if len(points) == 0:
         print("Can't create file. No GPS info in %s. Exiting" % args.file)
         return
@@ -247,8 +257,8 @@ def main_core(args):
             fd.write(csv_data)
         print("CSV file created: {}.csv".format(output_file))
 
-def main():
-    args = parseArgs()
+def main(argv=None):
+    args = parseArgs(argv)
     main_core(args)
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@
 # Modified 2026 by Christophe Veber for minigte
 # (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
 #   - same ffmpeg/ffprobe command names on all platforms
+#   - ffmpeg version is read lazily (only when a metadata track is looked up)
+#   - output parsing moved to pure module-level functions (unit-testable)
 #
 
 import subprocess
@@ -22,6 +24,84 @@ def default_fftools():
     return "ffmpeg", "ffprobe"
 
 
+def to_int(v):
+    """Return ``int(v)``, or None if v can't be converted."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_version(version_info, default_major=4):
+    """Parse the output of ``ffmpeg -version`` into a Version tuple.
+
+    Examples of the first line and the resulting Version:
+
+        ffmpeg version N-109745-g7d49fef8b4 Copyright (c) 2000-2023 the FFmpeg developers
+        Version(major=4, medium=109745, minor=0)
+        ffmpeg version N-109674-gc0bc804e55-20230127 Copyright (c) 2000-2023 the FFmpeg developers
+        Version(major=109674, medium=0, minor=20230127)
+        ffmpeg version 2023-01-25-git-2c3107c3e9-essentials_build-www.gyan.dev Copyright (c) 2000-2023 the FFmpeg developers
+        Version(major=2023, medium=1, minor=25)
+        ffmpeg version 4.3.1 Copyright (c) 2000-2020 the FFmpeg developers
+        Version(major=4, medium=3, minor=1)
+        ffmpeg version 2.1.3 Copyright (c) 2000-2020 the FFmpeg developers
+        Version(major=2, medium=1, minor=3)
+
+    If no version can be recognised, Version(0, 0, 0) is returned.
+    """
+    version_info_reg = re.compile(r'ffmpeg version ([a-zA-Z0-9\.-]+)', flags=re.I)
+    m = version_info_reg.search(version_info)
+    if not m:
+        return Version(0, 0, 0)
+
+    values_reg = re.compile(r'(N-)?([a-zA-Z0-9]+)[\.-]([a-zA-Z0-9]+)[\.-]([a-zA-Z0-9]+)', flags=re.I)
+    m = values_reg.search(m.group(1))
+    if not m:
+        return Version(0, 0, 0)
+
+    major = to_int(m.group(2))
+    medium = to_int(m.group(3))
+    minor = to_int(m.group(4))
+    # if major is not numeric (e.g. git builds), assume a recent version (json support).
+    major = default_major if not major else major
+    medium = medium if medium else 0
+    minor = minor if minor else 0
+    return Version(major, medium, minor)
+
+
+def parse_gpmd_stream_json(json_text):
+    """Find the gpmd stream in ``ffprobe -print_format json -show_streams`` output.
+
+    Returns (stream_index, info_string), or (None, None) if there is no gpmd stream.
+    """
+    md = json.loads(json_text)
+    stream = next((stream for stream in md.get('streams', []) if stream.get('codec_tag_string') == 'gpmd'), None)
+    if not stream:
+        return None, None
+    info_string = 'Stream {}[{}], {} ({})'.format(stream['index'], stream['index'], stream['codec_name'], stream['codec_tag_string'])
+    return int(stream["index"]), info_string
+
+
+_GPMD_TEXT_REG = re.compile(r'Stream #\d:(\d)(?:\[0x\d+\])?\(.+\): Data: \w+ \(gpmd', flags=re.I|re.M)
+
+
+def parse_gpmd_stream_text(output):
+    """Find the gpmd stream in plain ``ffprobe <file>`` output (ffmpeg < 4).
+
+    Matches lines such as:
+        Stream #0:3(eng): Data: bin_data (gpmd / 0x646D7067), 29 kb/s (default)
+        Stream #0:2(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default)
+        Stream #0:3[0x4](eng): Data: bin_data (gpmd
+
+    Returns (stream_index, matched_text), or (None, None) if there is no gpmd stream.
+    """
+    m = _GPMD_TEXT_REG.search(output)
+    if not m:
+        return None, None
+    return int(m.group(1)), m.group(0)
+
+
 class FFMpegTools:
     MAJOR_VERSION = 4
 
@@ -32,63 +112,25 @@ class FFMpegTools:
         self.ffmpeg = ffmpeg if ffmpeg else default_ffmpeg
         self.ffprobe = ffprobe if ffprobe else default_ffprobe
 
-        self.version = self.getVersion()
+        self._version = None
 
-        self.use_json_format = False
-        if self.version.major >= FFMpegTools.MAJOR_VERSION:
-            self.use_json_format = True
+    @property
+    def version(self):
+        """ffmpeg version, obtained by running ``ffmpeg -version`` on first access."""
+        if self._version is None:
+            self._version = self.getVersion()
+        return self._version
+
+    @property
+    def use_json_format(self):
+        return self.version.major >= FFMpegTools.MAJOR_VERSION
 
     def to_int(self, v):
-        r = v
-        try:
-            r = int(v)
-        except:
-            r = None
-        return r
+        return to_int(v)
 
     def getVersion(self):
         output = self.runCmdRaw(self.ffmpeg, ['-version'])
-        version_info = output.decode('utf-8')
-        
-        version_info_reg = re.compile(r'ffmpeg version ([a-zA-Z0-9\.-]+)', flags=re.I)
-        m = version_info_reg.search(version_info)
-        if m and len(m.groups()) == 1:
-            #
-            # manage old format, and new formats here. Examples
-            #
-            # ffmpeg version N-109745-g7d49fef8b4 Copyright (c) 2000-2023 the FFmpeg developers
-            # Version(major=4, medium=109745, minor=0)
-            # ffmpeg version N-109674-gc0bc804e55-20230127 Copyright (c) 2000-2023 the FFmpeg developers
-            # Version(major=109674, medium='gc0bc804e55', minor=20230127)
-            # ffmpeg version 2023-01-25-git-2c3107c3e9-essentials_build-www.gyan.dev Copyright (c) 2000-2023 the FFmpeg developers
-            # Version(major=2023, medium=1, minor=25)
-            # ffmpeg version 4.3.1 Copyright (c) 2000-2020 the FFmpeg developers
-            # Version(major=4, medium=3, minor=1)
-            # ffmpeg version 2.1.3 Copyright (c) 2000-2020 the FFmpeg developers
-            # Version(major=2, medium=1, minor=3)
-            #
-
-            data = m.groups(1)[0]
-            
-
-            values_reg = re.compile(r'(N-)?([a-zA-Z0-9]+)[\.-]([a-zA-Z0-9]+)[\.-]([a-zA-Z0-9]+)', flags=re.I)
-            m = values_reg.search(data)
-            if m:
-                #n_value = m.group(1)
-                major = self.to_int(m.group(2))
-                medium = self.to_int(m.group(3))
-                minor = self.to_int(m.group(4))
-                # correct versions
-                # if major is none, use >= 4 to support json format.
-                major  = FFMpegTools.MAJOR_VERSION if not major else major
-                medium = medium if medium else 0
-                minor  = minor  if minor else 0
-            else:
-                major = 0
-                medium = 0
-                minor = 0
-         
-        return Version(major, medium, minor)
+        return parse_version(output.decode('utf-8'))
 
     def runCmd(self, cmd, args):
         result = subprocess.run([ cmd ] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -175,14 +217,7 @@ class FFMpegTools:
         """
         args = ['-print_format', 'json', '-show_streams', fname]
 
-        md = json.loads(self.runCmdRaw(self.ffprobe, args))
-        stream = next((stream for stream in md['streams'] if stream['codec_tag_string'] == 'gpmd'), None)
-
-        if not stream:
-            return None, None
-        
-        info_string = 'Stream {}[{}], {} ({})'.format(stream['index'], stream['index'], stream['codec_name'], stream['codec_tag_string'])
-        return int(stream["index"]), info_string
+        return parse_gpmd_stream_json(self.runCmdRaw(self.ffprobe, args))
 
     def _getMetadataTrackFromText(self, fname):
         """
@@ -197,17 +232,7 @@ class FFMpegTools:
             Stream #0:3(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default)
             Stream #0:4(eng): Data: none (fdsc / 0x63736466), 12 kb/s (default)
         """
-        output = self.runCmd(self.ffprobe, [fname])
-        # Stream #0:3(eng): Data: bin_data (gpmd / 0x646D7067), 29 kb/s (default)
-        # Stream #0:2(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default)
-        # Stream #0:3[0x4](eng): Data: bin_data (gpmd
-        reg = re.compile(r'Stream #\d:(\d)(?:\[0x\d+\])?\(.+\): Data: \w+ \(gpmd', flags=re.I|re.M)
-
-        m = reg.search(output)
-
-        if not m:
-            return None, None
-        return int(m.group(1)), m.group(0)
+        return parse_gpmd_stream_text(self.runCmd(self.ffprobe, [fname]))
 
     def getMetadata(self, track, fname):
 
