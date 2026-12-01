@@ -5,21 +5,25 @@
 #
 # Released under GNU GENERAL PUBLIC LICENSE v3. (Use at your own risk)
 #
+# Modified 2026 by Christophe Veber for minigte
+# (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
+#   - GPSPoint's default time is the creation time instead of the import time
+#
 
 
 from datetime import datetime
-import time
 import os
 import io
 import csv
 
 
 class GPSPoint:
-    def __init__(self, latitude=0.0, longitude=0.0, elevation=0.0, time=datetime.fromtimestamp(time.time()), speed=0.0,name=''):
+    def __init__(self, latitude=0.0, longitude=0.0, elevation=0.0, time=None, speed=0.0, name=''):
         self.latitude = latitude
         self.longitude = longitude
         self.elevation = elevation
-        self.time = time
+        # Default to the creation time (not the import time, as a default argument would).
+        self.time = time if time is not None else datetime.now()
         self.speed = speed
         # extensions
         self.hr = 0

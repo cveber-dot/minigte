@@ -16,6 +16,9 @@
 #   - -d/--dump writes the raw telemetry to <file>.bin (formerly done by -vv)
 #   - BuildGPSPoints returns its statistics; printing moved to print_stats()
 #   - parseArgs()/main() accept an argv list (unit-testable)
+#   - --time-shift applied consistently: positive values move all timestamps
+#     (points and track start) later, negative values earlier
+#   - unknown GPSF values no longer crash the "GPSFIX change" message
 #
 
 
@@ -34,9 +37,13 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
     """
     Build the list of GPS points from the parsed KLV records.
 
+    timeShift (seconds) is added to every timestamp: positive values move
+    the track later, negative values earlier.
+
     Returns (points, start_time, device_name, stats), where stats is a dict
     counting points by outcome: ok, badfix, badfixskip, empty, baddop, baddopskip.
     """
+    shift = datetime.timedelta(seconds=timeShift)
     points = []
     start_time = None
     SCAL = fourCC.XYZData(1.0, 1.0, 1.0)
@@ -69,7 +76,7 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                 start_time = GPSU
         elif d.fourCC == 'GPSF':
             if d.data != GPSFIX:
-                print("GPSFIX change to %s [%s]" % (d.data, fourCC.LabelGPSF.xlate[d.data]))
+                print("GPSFIX change to %s [%s]" % (d.data, fourCC.LabelGPSF.xlate.get(d.data, 'unknown')))
             GPSFIX = d.data
         elif d.fourCC == 'TSMP':
             if TSMP == 0:
@@ -98,7 +105,7 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                         continue
                 retdata = [ float(x) / float(y) for x,y in zip(item._asdict().values(), list(SCAL)) ]
                 gpsdata = fourCC.GPSData._make(retdata)
-                gpstime = GPSU + datetime.timedelta(seconds=sample_count*t_delta) + datetime.timedelta(seconds=timeShift)
+                gpstime = GPSU + datetime.timedelta(seconds=sample_count*t_delta) + shift
                 p = gpshelper.GPSPoint(gpsdata.lat, gpsdata.lon, gpsdata.alt, gpstime, gpsdata.speed, 'GPS5')
                 points.append(p)
                 stats['ok'] += 1
@@ -127,9 +134,10 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                 gpsdata = fourCC.GPS9Data._make(retdata)
                 target_date = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=gpsdata.days_since_2000)
                 time_of_day = datetime.timedelta(seconds=gpsdata.secs_since_midnight)
-                gps_time = (target_date + time_of_day) - datetime.timedelta(seconds=timeShift)
+                gps_time = target_date + time_of_day
                 if start_time is None:
                     start_time = gps_time
+                gps_time += shift
                 p = gpshelper.GPSPoint(gpsdata.lat, gpsdata.lon, gpsdata.alt, gps_time, gpsdata.speed, 'GPS9')
                 points.append(p)
                 stats['ok'] += 1
@@ -151,7 +159,10 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
             data_vals = [ float(x) / float(y) for x,y in zip(d.data._asdict().values(), list(SCAL)) ]
             gpsdata = fourCC.KARMAGPSData._make(data_vals)
             if SYST.seconds != 0 and SYST.miliseconds != 0:
-                syst_time = datetime.datetime.fromtimestamp(SYST.miliseconds, tz=datetime.timezone.utc) - datetime.timedelta(seconds=timeShift)
+                syst_time = datetime.datetime.fromtimestamp(SYST.miliseconds, tz=datetime.timezone.utc)
+                if start_time is None:
+                    start_time = syst_time
+                syst_time += shift
                 p = gpshelper.GPSPoint(gpsdata.lat, gpsdata.lon, gpsdata.alt, syst_time, gpsdata.speed)
                 points.append(p)
                 stats['ok'] += 1
@@ -160,8 +171,9 @@ def BuildGPSPoints(data, skip=False, skipDop=False, dopLimit=2000, timeShift=0):
                 print("GPSP change to %s [%s]" % (d.data, fourCC.LabelGPSP.xlate(d.data)))
             GPSP = d.data
 
-    if timeShift > 0:
-        start_time = start_time - datetime.timedelta(seconds=timeShift)
+    # start_time is collected unshifted above; shift it once, like the points.
+    if start_time is not None:
+        start_time += shift
     return (points, start_time, DVNM, stats)
 
 
@@ -176,8 +188,8 @@ def print_stats(stats, device_name, dopLimit=2000, timeShift=0):
     print("- Empty (No data): %5d" % stats['empty'])
     print("Total points:      %5d" % total_points)
     print("--------------------------")
-    if timeShift > 0:
-        print(f"Timestamp shifted: {timeShift}s")
+    if timeShift:
+        print(f"Timestamp shifted: {timeShift:+d}s")
 
 
 def parseArgs(argv=None):
@@ -190,7 +202,7 @@ def parseArgs(argv=None):
     parser.add_argument("-s", "--skip", help="Skip bad points (GPSFIX=0)", action="store_true", default=False)
     parser.add_argument("--skip-dop", help="Skip high Dilution of Precision points (GPSP>X)", action="store_true", default=False)
     parser.add_argument("--dop-limit", help="Dilution of Precision limit", default=2000, type=int)
-    parser.add_argument("--time-shift", help="Shift Timestamps by X seconds", default=0, type=int)
+    parser.add_argument("--time-shift", help="Shift all timestamps by X seconds (positive: later, negative: earlier)", default=0, type=int)
     parser.add_argument("--gpx", help="Generate only GPX output", action="store_true", default=False)
     parser.add_argument("--kml", help="Generate only KML output", action="store_true", default=False)
     parser.add_argument("--csv", help="Generate only CSV output", action="store_true", default=False)

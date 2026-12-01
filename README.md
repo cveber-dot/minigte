@@ -1,11 +1,8 @@
 
 # About minigte
+minigte (Mini GoPro Telemetry Extractor) is a Python script that parses a GoPro gpmd stream and extracts the telemetry data into output files.
 
-`minigte` is a fork of [gopro2gpx](https://github.com/juanmcasillas/gopro2gpx) => Kudos to [Juan M. Casillas](https://github.com/juanmcasillas)!
-
-minigte (Mini GoPro Telemetry Extractor) is a Python script that parses a GoPro gpmd stream and extracts the telemetry data into a GPX (and kml) file.
-
-Tested on a GoPro 11, GoPro 13 Black and GoPro Mission 1.
+Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Mission 1.
 
 # Dependencies
 
@@ -90,7 +87,8 @@ options:
   --dop-limit DOP_LIMIT
                         Dilution of Precision limit
   --time-shift TIME_SHIFT
-                        Shift Timestamps by X seconds
+                        Shift all timestamps by X seconds (positive: later,
+                        negative: earlier)
   --gpx                 Generate only GPX output
   --kml                 Generate only KML output
   --csv                 Generate only CSV output
@@ -209,38 +207,12 @@ The binary looks like:
 [...]
 ```
 
-# Testing
-
-Sample videos are downloaded from [here](https://github.com/gopro/gpmf-parser/tree/master/samples). I will try to put an original Gopro7 file
-later. The gps data is extracted from the .MP4 file. The gpx, kml and bin files are stored in the repo. Karma introduces a new way of read GPS
-information and time, based on `SYST` and `GPRI` labels. I did my best trying to parse it. Seems accurate. If you have some long files to do,
-please extract the raw data and send me them (see [extracting data](#extracting-the-binary-gps-data-from-mp4)).
-
-* fusion ![Fusion](doc/fusion.png "Fusion")
-* hero5 ![Hero5](doc/hero5.png "Hero5")
-* hero6 (all the points) ![Hero6, all points](doc/hero6_noskip.png "Hero6, all points")
-* hero6 (only `GPSFIX!=0`) ![Hero6, only GPSFIX!=0](doc/hero6_skip.png "Hero6, only GPSFIX!=0")
-* karma ![Karma](doc/karma.png "Karma")
-* Gopro7 ![Gopro7](doc/gopro7.png "Gopro7")
-
 ## Test harnesses
-
 [Pytest](https://docs.pytest.org/) test harnesses exist in the `tests` directory. Install dev dependencies with `python -m pip install --group dev` (pip 25.1 or newer), then run:
 
 ```sh
 python -m pytest
 ```
-
-# Status and future work
-
-Currently, `minigte` generates *hard-formatted* `kml`, and a useful `gpx` file. But:
-
-- Not all tags are parsed. see `fourCC.skip_labels` and `fourCC.labels` for more info.
-- The are a little error detecting code.
-- Karma drone GPS info has been infered from debug. Maybe the `SYST` label is parsed wrong.
-- `UNIT` labels are parsed hardcoded.
-- Need `ffmpeg` and `ffprobe` to extract the data.
-
 # License
 
 Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
