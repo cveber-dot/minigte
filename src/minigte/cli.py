@@ -195,7 +195,7 @@ def print_stats(stats, device_name, dopLimit=2000, timeShift=0):
 def parseArgs(argv=None):
     """Parse command-line arguments (from sys.argv when argv is None)."""
     version_text = f"minigte version {VERSION}"
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(prog="minigte")
     parser.add_argument("-v", "--verbose", help="increase output verbosity", action="count")
     parser.add_argument("-b", "--binary", help="read data from bin file", action="store_true")
     parser.add_argument("-d", "--dump", help="only dump the raw gpmd telemetry of the MP4 file to <file>.bin", action="store_true", default=False)

@@ -215,7 +215,7 @@ python -m pytest
 ```
 # License
 
-Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
+Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-or-later`).
 
 `minigte` is a modified version of [gopro2gpx](https://github.com/juanmcasillas/gopro2gpx)
 by Juan M. Casillas, which is released under GPL v3. Modified source files carry a

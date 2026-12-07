@@ -8,22 +8,33 @@ dynamic = ["version"]
 description = "Extract GoPro GPS metadata from MP4/GPMF and export GPX, KML, and CSV"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "GPL-3.0-only"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [
-  { name = "Christophe Veber" },
+  { name = "Christophe Veber", email = "christophe@veber.de" },
 ]
+keywords = ["gopro", "gps", "gpmf", "gpx", "kml", "csv", "telemetry", "mp4"]
 dependencies = []
 classifiers = [
+  "Development Status :: 4 - Beta",
   "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Scientific/Engineering :: GIS",
 ]
 
 [project.urls]
 Homepage = "https://github.com/cveber-dot/minigte"
+Repository = "https://github.com/cveber-dot/minigte"
+Issues = "https://github.com/cveber-dot/minigte/issues"
 
 [project.scripts]
 minigte = "minigte.cli:main"
@@ -38,6 +49,14 @@ path = "src/minigte/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/minigte"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+  ".vscode",
+  ".github",
+  ".pytest_cache",
+  "**/__pycache__",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
