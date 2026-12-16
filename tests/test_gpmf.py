@@ -38,6 +38,22 @@ def test_parse_verbose_prints_records(klv, capsys):
     assert 'fourCC=DVNM' in capsys.readouterr().out
 
 
+def test_unknown_labels_reported_once(klv, container, capsys):
+    data = container('DEVC', klv('ZZZZ', 'c', 1, 4, b'abcd'), klv('DVNM', 'c', 1, 5, b'Hero7'),
+                     klv('ZZZZ', 'c', 1, 4, b'efgh'), klv('YYYY', 'L', 4, 1, b'\0\0\0\1'))
+    records = gpmf.parseStream(data)
+    assert [r.fourCC for r in records] == ['DEVC', 'ZZZZ', 'DVNM', 'ZZZZ', 'YYYY']
+    err = capsys.readouterr().err
+    assert err.count('Warning') == 1
+    assert 'unknown telemetry labels ignored: YYYY, ZZZZ' in err
+    assert gpmf.ISSUE_URL in err
+
+
+def test_known_labels_give_no_warning(klv, capsys):
+    gpmf.parseStream(klv('DVNM', 'c', 1, 5, b'Hero7'))
+    assert capsys.readouterr().err == ''
+
+
 def test_parse_sample_file(samples_dir):
     records = gpmf.parseStream((samples_dir / 'hero06.bin').read_bytes())
     fourccs = {r.fourCC for r in records}
@@ -47,19 +63,11 @@ def test_parse_sample_file(samples_dir):
 
 # --- GpmfFileReader ---------------------------------------------------------
 
-class FakeFFMpegTools:
-    def __init__(self, track=3, metadata=b'GPMF'):
-        self.track = track
-        self.metadata = metadata
-        self.calls = []
+VIDEO = (b'avc1', [b'v' * 50, b'v' * 60], 'GoPro AVC')
 
-    def getMetadataTrack(self, fname):
-        self.calls.append(('getMetadataTrack', fname))
-        return self.track, 'Stream %s' % self.track
 
-    def getMetadata(self, track, fname):
-        self.calls.append(('getMetadata', track, fname))
-        return self.metadata
+def gpmd_video(mp4_file, *gpmf_samples):
+    return mp4_file([VIDEO, (b'tmcd', [b'tc'], 'GoPro TCD'), (b'gpmd', list(gpmf_samples), 'GoPro MET')])
 
 
 def test_read_binary(tmp_path):
@@ -73,22 +81,21 @@ def test_read_binary_missing_file(tmp_path):
         gpmf.GpmfFileReader(None).readRawTelemetryFromBinary(str(tmp_path / 'missing.bin'))
 
 
-def test_read_mp4_extracts_metadata_track(tmp_path):
+def test_read_mp4_extracts_metadata_track(tmp_path, mp4_file, capsys):
     video = tmp_path / 'GX010001.MP4'
-    video.write_bytes(b'')
-    tools = FakeFFMpegTools(track=3, metadata=b'raw-gpmf')
+    video.write_bytes(gpmd_video(mp4_file, b'GPMF-1', b'GPMF-2'))
 
-    assert gpmf.GpmfFileReader(tools).readRawTelemetryFromMP4(str(video)) == b'raw-gpmf'
-    assert tools.calls == [('getMetadataTrack', str(video)), ('getMetadata', 3, str(video))]
+    assert gpmf.GpmfFileReader(verbose=1).readRawTelemetryFromMP4(str(video)) == b'GPMF-1GPMF-2'
+    assert 'track 2 (id 3, GoPro MET, 2 samples)' in capsys.readouterr().out
 
 
-def test_read_mp4_without_metadata_track(tmp_path):
+def test_read_mp4_without_metadata_track(tmp_path, mp4_file):
     video = tmp_path / 'GX010001.MP4'
-    video.write_bytes(b'')
-    with pytest.raises(Exception, match="doesn't have any metadata"):
-        gpmf.GpmfFileReader(FakeFFMpegTools(track=None)).readRawTelemetryFromMP4(str(video))
+    video.write_bytes(mp4_file([VIDEO]))
+    with pytest.raises(gpmf.NoTelemetryError, match="has no GoPro telemetry"):
+        gpmf.GpmfFileReader().readRawTelemetryFromMP4(str(video))
 
 
 def test_read_mp4_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
-        gpmf.GpmfFileReader(FakeFFMpegTools()).readRawTelemetryFromMP4(str(tmp_path / 'missing.MP4'))
+        gpmf.GpmfFileReader().readRawTelemetryFromMP4(str(tmp_path / 'missing.MP4'))

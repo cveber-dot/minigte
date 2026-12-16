@@ -19,17 +19,21 @@
 #   - --time-shift applied consistently: positive values move all timestamps
 #     (points and track start) later, negative values earlier
 #   - unknown GPSF values no longer crash the "GPSFIX change" message
+#   - no ffmpeg/ffprobe needed: the gpmd track is extracted in pure Python;
+#     the config file (which only held the ffmpeg paths) is gone
+#   - errors (missing file, invalid MP4, no telemetry, no GPS data) are
+#     reported as one-line messages on stderr with exit code 1
 #
 
 
 import argparse
 import datetime
+import sys
 from pathlib import Path
 
-from .config import setup_environment
-from .ffmpegtools import FFMpegTools
 from . import fourCC
 from . import gpmf
+from . import mp4
 from . import gpshelper
 from . import __version__ as VERSION
 
@@ -214,14 +218,15 @@ def parseArgs(argv=None):
         parser.error("-d/--dump reads an MP4 file and cannot be combined with -b/--binary")
     return args
 
+class NoGPSDataError(Exception):
+    """The telemetry holds no usable GPS points."""
+
+
 def main_core(args):
-    config = setup_environment(args)
-    
     input_path = Path(args.file)
     # Strip the suffix (.mp4/.MP4, or .bin with -b) and keep the directory
     output_file = str(input_path.with_suffix(''))
-    ffmpegtools = FFMpegTools(ffprobe=config.ffprobe_cmd, ffmpeg=config.ffmpeg_cmd)
-    reader = gpmf.GpmfFileReader(ffmpegtools, verbose=config.verbose)
+    reader = gpmf.GpmfFileReader(verbose=args.verbose)
     if not args.binary:
         raw_data = reader.readRawTelemetryFromMP4(args.file)
     else:
@@ -232,13 +237,18 @@ def main_core(args):
             f.write(raw_data)
         print("Binary telemetry file created: %s" % binary_filename)
         return
-    data = gpmf.parseStream(raw_data, config.verbose)
+    data = gpmf.parseStream(raw_data, args.verbose)
 
     points, start_time, device_name, stats = BuildGPSPoints(data, skip=args.skip, skipDop=args.skip_dop, dopLimit=args.dop_limit, timeShift=args.time_shift)
+    if sum(stats.values()) == 0:
+        # telemetry without a single GPS record: typically GPS switched off on the camera
+        source = "telemetry from %s" % device_name if device_name not in (None, "Unknown") else "telemetry"
+        raise NoGPSDataError("%s contains %s, but no GPS data. Was GPS switched off on the camera?"
+                             % (args.file, source))
     print_stats(stats, device_name, dopLimit=args.dop_limit, timeShift=args.time_shift)
     if len(points) == 0:
-        print("Can't create file. No GPS info in %s. Exiting" % args.file)
-        return
+        raise NoGPSDataError("%s contains no usable GPS points (all were skipped, see the stats above). "
+                             "No output files created." % args.file)
 
     # Count requested formats; if none were requested, generate all three.
     num_formats = 0
@@ -270,8 +280,19 @@ def main_core(args):
         print("CSV file created: {}.csv".format(output_file))
 
 def main(argv=None):
+    """Command line entry point; returns the exit code (0: ok, 1: error)."""
     args = parseArgs(argv)
-    main_core(args)
+    try:
+        main_core(args)
+    except FileNotFoundError:
+        print("minigte: %s: no such file" % args.file, file=sys.stderr)
+    except mp4.MP4Error as e:
+        print("minigte: %s is not a valid MP4 file (%s)" % (args.file, e), file=sys.stderr)
+    except (gpmf.NoTelemetryError, NoGPSDataError) as e:
+        print("minigte: %s" % e, file=sys.stderr)
+    else:
+        return 0
+    return 1
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

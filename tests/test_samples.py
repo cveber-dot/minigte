@@ -58,3 +58,21 @@ def test_dump_writes_only_bin(tmp_path: Path, samples_dir: Path, monkeypatch):
     assert (tmp_path / 'GX010159.bin').read_bytes() == sample_path.read_bytes()
     for ext in ('gpx', 'kml', 'csv'):
         assert not (tmp_path / f'GX010159.{ext}').exists(), ext
+
+
+def test_gps_off_sample(tmp_path: Path, samples_dir: Path, capsys):
+    """Recorded on a Mission 1 Pro with GPS switched off: telemetry, but no GPS records."""
+    input_path = tmp_path / 'Mission1Pro_motionlapse_GPSOff.bin'
+    shutil.copyfile(samples_dir / input_path.name, input_path)
+
+    assert cli.main(['-b', str(input_path)]) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ''
+    assert err.splitlines() == [
+        'Warning: unknown telemetry labels ignored: EVTG, GPDH, GPDP '
+        '(please report them at https://github.com/cveber-dot/minigte/issues)',
+        'minigte: %s contains telemetry from MISSION 1 PRO, but no GPS data. '
+        'Was GPS switched off on the camera?' % input_path,
+    ]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [input_path.name]

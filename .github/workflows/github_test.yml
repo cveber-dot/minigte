@@ -15,17 +15,6 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
-      - name: Install FFmpeg (Linux, Windows)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-      - name: Install FFmpeg (macOS)
-        # macos-latest runs on Apple Silicon, which setup-ffmpeg does not provide binaries for
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: Show FFmpeg version
-        run: ffmpeg -version
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:

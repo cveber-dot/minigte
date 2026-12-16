@@ -1,6 +1,7 @@
 """Unit tests for argument parsing and output selection (minigte.cli)."""
 
 import shutil
+import struct
 
 import pytest
 
@@ -83,16 +84,69 @@ def test_stats_are_printed(hero06_bin, capsys):
     assert 'GPX file created' in out
 
 
+def test_successful_run_returns_0(hero06_bin):
+    assert cli.main(['-b', '--gpx', str(hero06_bin)]) == 0
+
+
 def test_no_gps_data_writes_nothing(tmp_path, klv, container, capsys):
     path = tmp_path / 'nogps.bin'
     path.write_bytes(container('DEVC', klv('DVNM', 'c', 1, 7, b'Camera1')))
 
-    cli.main(['-b', str(path)])
+    assert cli.main(['-b', str(path)]) == 1
 
-    assert "Can't create file. No GPS info" in capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert err == ('minigte: %s contains telemetry from Camera1, but no GPS data. '
+                   'Was GPS switched off on the camera?\n' % path)
+    assert '-- stats' not in out
     assert sorted(p.name for p in tmp_path.iterdir()) == ['nogps.bin']
 
 
-def test_missing_input_file(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        cli.main(['-b', str(tmp_path / 'missing.bin')])
+def test_no_gps_data_without_device_name(tmp_path, klv, capsys):
+    path = tmp_path / 'nogps.bin'
+    path.write_bytes(klv('TSMP', 'L', 4, 1, b'\0\0\0\7'))
+    assert cli.main(['-b', str(path)]) == 1
+    assert 'contains telemetry, but no GPS data' in capsys.readouterr().err
+
+
+def test_all_points_skipped(tmp_path, klv, container, capsys):
+    """GPS records present, but all rejected by -s: stats are shown, then the error."""
+    gps5 = klv('GPS5', 'l', 20, 1, struct.pack('>5l', 485000000, 90000000, 500000, 0, 0))
+    path = tmp_path / 'badfix.bin'
+    path.write_bytes(container('DEVC', klv('DVNM', 'c', 1, 7, b'Camera1'),
+                               container('STRM', klv('GPSF', 'L', 4, 1, struct.pack('>L', 0)),
+                                         klv('GPSU', 'U', 16, 1, b'190218123456.789'), gps5)))
+
+    assert cli.main(['-b', '-s', str(path)]) == 1
+
+    out, err = capsys.readouterr()
+    assert 'GPSFIX=0 (bad):      1 (skipped: 1)' in out
+    assert 'contains no usable GPS points (all were skipped' in err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['badfix.bin']
+
+
+def test_missing_input_file(tmp_path, capsys):
+    path = tmp_path / 'missing.bin'
+    assert cli.main(['-b', str(path)]) == 1
+    assert capsys.readouterr().err == 'minigte: %s: no such file\n' % path
+
+
+def test_missing_video_file(tmp_path, capsys):
+    path = tmp_path / 'missing.MP4'
+    assert cli.main([str(path)]) == 1
+    assert capsys.readouterr().err == 'minigte: %s: no such file\n' % path
+
+
+def test_invalid_mp4_file(tmp_path, capsys):
+    path = tmp_path / 'notes.MP4'
+    path.write_text('About this video', encoding='utf-8')
+    assert cli.main([str(path)]) == 1
+    assert capsys.readouterr().err.startswith('minigte: %s is not a valid MP4 file (' % path)
+
+
+def test_mp4_without_telemetry_track(tmp_path, mp4_file, capsys):
+    path = tmp_path / 'edited.MP4'
+    path.write_bytes(mp4_file([(b'hvc1', [b'v' * 20], 'VideoHandler'), (b'mp4a', [b'a' * 4], 'SoundHandler')]))
+    for options in ([], ['-d']):
+        assert cli.main([*options, str(path)]) == 1
+        assert 'has no GoPro telemetry (gpmd) track' in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['edited.MP4']

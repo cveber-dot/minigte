@@ -176,9 +176,14 @@ def test_manage_dispatches_on_fourcc():
     assert fourCC.Manage(klv) == 'Hero7'
 
 
-def test_manage_unknown_fourcc_warns_and_returns_false(capsys):
+def test_manage_unknown_fourcc_returns_false_silently(capsys):
     assert fourCC.Manage(fake_klv('c', 1, 4, b'abcd', fourcc='ZZZZ')) is False
-    assert "fourCC Label 'ZZZZ' not found" in capsys.readouterr().out
+    assert capsys.readouterr() == ('', '')     # reported once per stream by gpmf.parseStream
+
+
+def test_is_known():
+    assert fourCC.is_known('GPS5')
+    assert not fourCC.is_known('ZZZZ')
 
 
 def test_all_labels_are_label_classes():

@@ -5,6 +5,13 @@
 #
 # Released under GNU GENERAL PUBLIC LICENSE v3. (Use at your own risk)
 #
+# Modified 2026 by Christophe Veber for minigte
+# (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
+#   - Manage() no longer prints a warning per unknown label (with a link to
+#     the gopro2gpx issue tracker); gpmf.parseStream() reports them once,
+#     pointing to the minigte issue tracker
+#   - is_known() added
+#
 
 
 import struct
@@ -436,11 +443,18 @@ labels = {
 		
 }
 
+def is_known(label):
+	"""True if the fourCC label is in the label table."""
+	return label in labels
+
+
 def Manage(klvdata):
-	if klvdata.fourCC in labels.keys():
+	"""Decode the data of a KLV record; returns False for unknown labels.
+
+	Unknown labels are not reported here: gpmf.parseStream() collects them
+	and prints a single warning per stream.
+	"""
+	if is_known(klvdata.fourCC):
 		return labels[klvdata.fourCC]().Build(klvdata)
-	else:
-		issue_url = "https://github.com/juanmcasillas/gopro2gpx/issues/new"
-		print("Warning. fourCC Label '%s' not found. Please summit a issue to: %s" % (klvdata.fourCC,issue_url ))
-		return False
+	return False
 

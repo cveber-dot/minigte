@@ -6,39 +6,27 @@ Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Missi
 
 # Dependencies
 
-* [Python](https://www.python.org/downloads/) 3.12 or newer (no third-party runtime packages needed)
-* [FFmpeg and FFprobe binaries](https://www.ffmpeg.org/download.html), required for MP4 files and for `-b` binary dumps
+* [Python](https://www.python.org/downloads/) 3.12 or newer (no third-party runtime packages and no external tools such as FFmpeg needed)
 * [pip](https://pip.pypa.io/); 25.1 or newer only for installing the dev tools with `--group dev`
 * Valid MP4 with GPS data inside. Record something with your cam.
 
 # Installation
 
-1. Create a virtual environment and install the project:
+1. Install minigte from [PyPI](https://pypi.org/project/minigte/), or upgrade an existing installation to the latest version:
 
    ```sh
-   python -m venv .venv
-   source .venv/bin/activate        # Windows: .venv\Scripts\activate
-   python -m pip install -e .
+   python -m pip install --upgrade minigte
    ```
 
-2. Ensure you have **FFmpeg** and **FFprobe** installed in your system.
+   For development, install from a clone of the repository instead (editable, so code changes take effect immediately):
 
-3. If ffmpeg is not installed in a `PATH` location, the path can be specified in the config file.
-
-   The configuration file is located in:
-
-   - Windows: `%APPDATA%\minigte\minigte.conf`
-   - macOS and Linux: `$XDG_CONFIG_HOME/minigte.conf` (defaults to `~/.config/minigte.conf`)
-
-   The configuration file has to look like this:
-
-   ```
-   [ffmpeg]
-   ffmpeg = /path/to/ffmpeg
-   ffprobe = /path/to/ffprobe
+   ```sh
+   git clone https://github.com/cveber-dot/minigte.git
+   cd minigte
+   python -m pip install -e . --group dev     # --group needs pip 25.1 or newer
    ```
 
-4. The script can then be invoked with
+2. The script can then be invoked with
 
    ```shell
    minigte
@@ -54,13 +42,6 @@ Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Missi
 
    ```shell
    minigte -s -vvv videos/GH010159.MP4
-   ```
-
-5. With custom path for FFMPEG
-
-   ```
-   export PATH=$PATH:/usr/local/opt/ffmpeg/bin
-   minigte -vvv videos/GH010159.MP4
    ```
 
 # Arguments and options
@@ -107,6 +88,13 @@ options:
 * `-b`: read the data from a binary dump fo the gpmd track istead of the MP4 video. Useful for testing, so I don't need to move big MP4 files.
 * `-s`: skip "bad" GPS points. When `GPSFIX=0` (no GPS satellite signal received) GPS data is unacurrate. Ignore these points.
 
+minigte exits with status `0` on success and `1` if no output could be created. The reason is printed as a single line on stderr:
+
+* the file does not exist, or is not a valid MP4 file
+* the MP4 file has no GoPro telemetry (`gpmd`) track: it was not recorded by a GoPro camera, or an editing/re-encoding tool dropped the track
+* the telemetry contains no GPS data: GPS was switched off on the camera
+* all GPS points were skipped (with `-s` or `--skip-dop`)
+
 # How to get "accurate" GPS data in your GoPro
 
 Follow these steps:
@@ -121,8 +109,10 @@ Read the following thread for more info:
 
 # Technical info
 
-To get the **gpmd** data, we need to explore the MP4 container, and extract the stream marked as *gpmd*. The script does it
-automatically, but here is the output from `ffprobe`:
+To get the **gpmd** data, we need to explore the MP4 container, and extract the stream marked as *gpmd*. minigte does it
+itself, in pure Python ([`minigte/mp4.py`](src/minigte/mp4.py)): it reads the track list in the `moov` box, picks the
+track whose sample description is `gpmd`, and concatenates its samples using the sample tables (`stsz`/`stz2`, `stsc`,
+`stco`/`co64`). For illustration, this is how the streams of a GoPro file look in `ffprobe`:
 
 ```
     % ffprobe GH010039.MP4
@@ -176,8 +166,8 @@ We need the stream called in this clase, `#0:3(eng)` that is, the `0:3` stream:
 ```
 
 # Extracting the binary GPS data from MP4
-With this data we can create a **binary file with the gpmd data inside**. The following command
-copies the stream `0:3` from `filename.mp4` as a raw stream and stores it in `filename.bin`
+With this data we can create a **binary file with the gpmd data inside**: `minigte -d filename.mp4` writes it to
+`filename.bin`. The same file can be created with FFmpeg, by copying the stream `0:3` as a raw stream:
 ```sh
 ffmpeg -i filename.mp4 -map 0:3 -c copy -copy_unknown -f data filename.bin
 ```
