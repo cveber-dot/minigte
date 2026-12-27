@@ -11,6 +11,7 @@
 #     the gopro2gpx issue tracker); gpmf.parseStream() reports them once,
 #     pointing to the minigte issue tracker
 #   - is_known() added
+#   - Karma drone support removed: its labels are known, but not decoded
 #
 
 
@@ -41,12 +42,8 @@ def map_type(type):
 
 XYZData = collections.namedtuple('XYZData',"y x z")	
 UNITData = collections.namedtuple("UNITData","lat lon alt speed speed3d")
-KARMAUNIT10Data = collections.namedtuple("KARMAUNIT10Data","A  Ah J degC V1 V2 V3 V4 s p1")
-KARMAUNIT15Data = collections.namedtuple("KARMAUNIT15Data","A  Ah J degC V1 V2 V3 V4 s p1 e1 e2 e3 e4 p2")
 GPSData = collections.namedtuple("GPSData","lat lon alt speed speed3d")
 GPS9Data = collections.namedtuple("GPS9Data", "lat lon alt speed speed3d days_since_2000 secs_since_midnight dop fix")
-KARMAGPSData = collections.namedtuple("KARMAGPSData", "tstamp lat lon alt speed speed3d unk1 unk2 unk3 unk4")
-SYSTData = collections.namedtuple("SYSTData", "seconds miliseconds")
 
 class LabelBase:
 	def __init__(self):
@@ -216,14 +213,6 @@ class LabelUNIT(LabelBase):
 		s = struct.Struct(fmt)
 		data_tuple = s.unpack_from(klvdata.rawdata)
 		
-		# if len(data_tuple) ==15:
-		# 	#karma drone uses more units
-		# 	#['A', 'Ah', 'J', 'degC', 'V', 'V', 'V', 'V', 's', '%', '', '', '', '', '%']
-		# 	data = KARMAUNIT15Data._make( map(lambda x: x.decode('utf-8').strip('\0'), data_tuple) )
-		# elif len(data_tuple) == 10:
-		# 	#"A Ah J degC V V V V s % _ s deg deg m m m m/s deg _ _"
-		# 	data = KARMAUNIT10Data._make( map(lambda x: x.decode('utf-8').strip('\0'), data_tuple) )
-		# else:
 		if len(data_tuple) == 5:
 			data = UNITData._make( map(lambda x: x.decode('utf-8').strip('\0'), data_tuple) )			
 		else:
@@ -268,60 +257,6 @@ class LabelGPS9(LabelBase):
 				s = struct.Struct('>' + stype )
 				data_item = GPS9Data._make(s.unpack_from(klvdata.rawdata[r * (4 * 7 + 2 * 2):(r + 1) * (4 * 7 + 2 * 2)]))
 				data.append(data_item)
-		return(data)
-
-class LabelGPRI(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		"""
-		Karma drone passes the raw GPS data in this way, using a complex type:
-		STNM c 1 7 {GPS RAW} |b'GPS RAW\x00'| [47 50 53 20 52 41 57 00]
-		UNIT c 3 10 {None} |b's\x00\x00degdegm'| [73 00 00 64 65 67 64 65 67 6d 00 00 6d 00 00 6d 00 00 6d 2f 73 64 65 67 00 00 00 00 00 00 00 00]
-		TYPE c 1 10 {b'JlllSSSSBB'} |b'JlllSSSSBB'| [4a 6c 6c 6c 53 53 53 53 42 42 00 00]
-		SCAL l 4 10 {(1000000, 10000000, 10000000, 1000, 100, 100, 100, 100, 1, 1)} |b'\x00\x0fB@\x00\x98\x96\x80\x00\x98'| [00 0f 42 40 00 98 96 80 00 98 96 80 00 00 03 e8 00 00 00 64 00 00 00 64 00 00 00 64 00 00 00 64 00 00 00 01 00 00 00 01]
-		GPRI ? 30 4 {b'\x00\x00\x00\x00\tI\xb4\xde\x13\xbe'} |b'\x00\x00\x00\x00\tI\xb4\xde\x13\xbe'| [	
-		
-		"""
-		karma_type = 'JlllSSSSBB'
-		s_karma_type = "".join( [map_type(ord(x)) for x in karma_type ])
-
-		if not klvdata.rawdata:
-			# empty point
-			data = GPSData(0,0,0,0,0)
-		else:
-			stype = map_type(klvdata.type)
-			s = struct.Struct('>' + s_karma_type )
-			data_tuple = s.unpack_from(klvdata.rawdata)
-			data = KARMAGPSData._make( data_tuple )
-		return(data)
-
-class LabelSYST(LabelBase):
-	"""
-	UTC time and data from GPS, 1Hz n/a
-	"""
-	def __init__(self):
-		Label_TypeUTimeStamp.__init__(self)
-
-	def Build(self, klvdata):
-		"""
-		karma time 
-		UNIT c 1 2 {None} |b'ss\x00\x00'| [73 73 00 00]
-		TYPE c 1 2 {b'JJ\x00\x00'} |b'JJ\x00\x00'| [4a 4a 00 00]
-		SCAL l 4 2 {(1000000, 1000)} |b'\x00\x0fB@\x00\x00\x03\xe8'| [00 0f 42 40 00 00 03 e8]
-		SYST ? 16 1 {b'\x00\x00\x00\x00\tc\xec\x92\x00\x00'} |b'\x00\x00\x00\x00\tc\xec\x92\x00\x00'| [00 00 00 00 09 63 ec 92 00 00 01 5b 7d 62 f5 28]
-		"""
-		if not klvdata.rawdata:
-			data = SYSTData(0,0)
-		else:
-			karma_type = 'JJ'
-			s_karma_type = "".join( [map_type(ord(x)) for x in karma_type ])
-			stype = map_type(klvdata.type)
-
-			s = struct.Struct('>' + s_karma_type )
-			data_tuple = s.unpack_from(klvdata.rawdata)
-			data = SYSTData._make( data_tuple )
 		return(data)
 
 class LabelTMPC(LabelBase):
@@ -392,11 +327,11 @@ labels = {
 		"acc1" : LabelEmpty, ## hero6+ble
 		"FWVS" : LabelEmpty, ## Karma Drone
 		"KBAT" : LabelEmpty, ## Karma Drone
-		"GPRI" : LabelGPRI, ## Karma Drone (GPS raw!)
+		"GPRI" : LabelEmpty, ## Karma Drone (GPS raw, not supported)
 		"ATTD" : LabelEmpty, ## Karma Drone
 		"GLPI" : LabelEmpty, ## Karma Drone
 		"VFRH" : LabelEmpty, ## Karma Drone
-		"SYST" : LabelSYST, ## Karma Drone
+		"SYST" : LabelEmpty, ## Karma Drone
 		"BPOS" : LabelEmpty, ## Karma Drone
 		"ATTR" : LabelEmpty, ## Karma Drone
 		"SIMU" : LabelEmpty, ## Karma Drone

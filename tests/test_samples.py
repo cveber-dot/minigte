@@ -3,7 +3,7 @@ import shutil
 
 import pytest
 
-from minigte import cli
+from minigte import _cli as cli, _gpmf as gpmf
 
 
 @pytest.mark.parametrize("sample_bin", ['fusion.bin',
@@ -12,8 +12,7 @@ from minigte import cli
                                         'hero06.bin',
                                         'hero07.bin',
                                         'hero11.bin',
-                                        'hero13.bin',
-                                        'karma.bin'])
+                                        'hero13.bin'])
 def test_sample_set(tmp_path: Path, samples_dir: Path, sample_bin: str):
     sample_path = samples_dir / sample_bin
 
@@ -35,7 +34,7 @@ def test_output_prefix_strips_mp4_suffix(tmp_path: Path, samples_dir: Path, monk
     video = tmp_path / 'GX010159.MP4'
     video.write_bytes(b'')  # content is irrelevant: telemetry reading is stubbed
 
-    monkeypatch.setattr(cli.gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
+    monkeypatch.setattr(gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
                         lambda self, fname: sample_path.read_bytes())
 
     cli.main([str(video)])
@@ -50,7 +49,7 @@ def test_dump_writes_only_bin(tmp_path: Path, samples_dir: Path, monkeypatch):
     video = tmp_path / 'GX010159.MP4'
     video.write_bytes(b'')
 
-    monkeypatch.setattr(cli.gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
+    monkeypatch.setattr(gpmf.GpmfFileReader, 'readRawTelemetryFromMP4',
                         lambda self, fname: sample_path.read_bytes())
 
     cli.main(['-d', str(video)])

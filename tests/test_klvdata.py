@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from minigte.klvdata import KLVData
+from minigte._klvdata import KLVData
 
 
 @pytest.mark.parametrize("n, padded", [(0, 0), (1, 4), (3, 4), (4, 4), (5, 8), (30, 32)])

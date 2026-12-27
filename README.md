@@ -6,7 +6,8 @@ Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Missi
 
 # Dependencies
 
-* [Python](https://www.python.org/downloads/) 3.12 or newer (no third-party runtime packages and no external tools such as FFmpeg needed)
+* [Python](https://www.python.org/downloads/) 3.12 or newer (no external tools such as FFmpeg needed)
+* [pandas](https://pandas.pydata.org/) 2.2 or newer (installed automatically by pip)
 * [pip](https://pip.pypa.io/); 25.1 or newer only for installing the dev tools with `--group dev`
 * Valid MP4 with GPS data inside. Record something with your cam.
 
@@ -95,6 +96,70 @@ minigte exits with status `0` on success and `1` if no output could be created. 
 * the telemetry contains no GPS data: GPS was switched off on the camera
 * all GPS points were skipped (with `-s` or `--skip-dop`)
 
+# Python API
+
+`read_dataframe()` returns the GPS data as a [pandas](https://pandas.pydata.org/) DataFrame:
+
+```python
+import minigte
+
+df = minigte.read_dataframe("GH010159.MP4")
+```
+
+The DataFrame has one row per GPS point:
+
+| Column | Content |
+|---|---|
+| `time` | timestamp (UTC, timezone-aware) |
+| `latitude`, `longitude` | position in degrees |
+| `elevation` | elevation in m |
+| `speed` | 2D speed in m/s |
+| `speed3d` | 3D speed in m/s |
+| `fix` | GPS fix: `0` (none), `2` (2D) or `3` (3D) |
+| `dop` | dilution of precision x100, the same unit as `dop_limit`; under 500 is good |
+| `source` | GPS record type: `GPS5` or `GPS9` |
+
+Use `fix` and `dop` to filter out inaccurate points:
+
+```python
+good = df[(df["fix"] == 3) & (df["dop"] < 500)]
+```
+
+`read_gps()` returns a `Track` instead:
+
+```python
+track = minigte.read_gps("GH010159.MP4", skip_bad_fix=True, time_shift=3600)
+
+track.device             # e.g. "Hero7 Black"
+track.start_time         # datetime (UTC)
+track.stats              # number of good, bad, skipped and empty points
+for p in track.points:
+    print(p.time, p.latitude, p.longitude, p.elevation, p.speed)
+
+track.to_gpx("track.gpx")    # also to_kml() and to_csv(); without a path, they only return the text
+df = track.to_dataframe()
+```
+
+`read_gps()` and `read_dataframe()` accept the same options:
+
+| Option | Default | Command line |
+|---|---|---|
+| `binary` | `False` | `-b` |
+| `skip_bad_fix` | `False` | `-s` |
+| `skip_high_dop` | `False` | `--skip-dop` |
+| `dop_limit` | `2000` | `--dop-limit` |
+| `time_shift` | `0` | `--time-shift` |
+
+`read_telemetry()` returns the raw `gpmd` track of an MP4 file as `bytes` (command line: `-d`).
+
+A missing file raises `FileNotFoundError`. All other errors are subclasses of `minigte.MinigteError`: `MP4Error` (not a valid
+MP4 file), `NoTelemetryError` (no `gpmd` track) and `NoGPSDataError` (GPS was switched off). If all points were skipped,
+no error is raised, and the track or DataFrame is empty.
+
+The API prints nothing. Its messages go to the logger `minigte` of Python's `logging` module.
+
+Modules starting with an underscore (`minigte._cli`, ...) are internal and may change without notice.
+
 # How to get "accurate" GPS data in your GoPro
 
 Follow these steps:
@@ -110,67 +175,13 @@ Read the following thread for more info:
 # Technical info
 
 To get the **gpmd** data, we need to explore the MP4 container, and extract the stream marked as *gpmd*. minigte does it
-itself, in pure Python ([`minigte/mp4.py`](src/minigte/mp4.py)): it reads the track list in the `moov` box, picks the
+itself, in pure Python ([`minigte/_mp4.py`](src/minigte/_mp4.py)): it reads the track list in the `moov` box, picks the
 track whose sample description is `gpmd`, and concatenates its samples using the sample tables (`stsz`/`stz2`, `stsc`,
-`stco`/`co64`). For illustration, this is how the streams of a GoPro file look in `ffprobe`:
+`stco`/`co64`).
 
-```
-    % ffprobe GH010039.MP4
-
-    The channel marked as gpmd (Stream #0:3(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default))
-    In this case, the stream #0:3 is the required one (get the 3)
-
-    Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'GH010039.MP4':
-    Metadata:
-        major_brand     : mp41
-        minor_version   : 538120216
-        compatible_brands: mp41
-        creation_time   : 2019-02-10 10:59:19
-    Duration: 00:00:21.80, start: 0.000000, bitrate: 60420 kb/s
-        Stream #0:0(eng): Video: h264 (High) (avc1 / 0x31637661), yuvj420p(pc, bt709), 2704x1520 [SAR 1:1 DAR 169:95],
-        60173 kb/s, 50 fps, 50 tbr, 90k tbn, 100 tbc (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro AVC
-        encoder         : GoPro AVC encoder
-        timecode        : 10:59:19:31
-        Stream #0:1(eng): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 189 kb/s (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro AAC
-        timecode        : 10:59:19:31
-        Stream #0:2(eng): Data: none (tmcd / 0x64636D74), 0 kb/s (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro TCD
-        timecode        : 10:59:19:31
-        Stream #0:3(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro MET
-        Stream #0:4(eng): Data: none (fdsc / 0x63736466), 12 kb/s (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro SOS
-```
-
-We need the stream called in this clase, `#0:3(eng)` that is, the `0:3` stream:
-
-```
-        [...]
-        Stream #0:3(eng): Data: none (gpmd / 0x646D7067), 29 kb/s (default)
-        Metadata:
-        creation_time   : 2019-02-10 10:59:19
-        handler_name    : GoPro MET
-        [...]
-```
-
-# Extracting the binary GPS data from MP4
-With this data we can create a **binary file with the gpmd data inside**: `minigte -d filename.mp4` writes it to
-`filename.bin`. The same file can be created with FFmpeg, by copying the stream `0:3` as a raw stream:
-```sh
-ffmpeg -i filename.mp4 -map 0:3 -c copy -copy_unknown -f data filename.bin
-```
+# Extracting the raw telemetry from MP4
+`minigte -d filename.mp4` writes the complete `gpmd` track (GPS and all other sensor data) to the **binary file**
+`filename.bin`.
 
 The binary looks like:
 
@@ -198,7 +209,7 @@ The binary looks like:
 ```
 
 ## Test harnesses
-[Pytest](https://docs.pytest.org/) test harnesses exist in the `tests` directory. Install dev dependencies with `python -m pip install --group dev` (pip 25.1 or newer), then run:
+[Pytest](https://docs.pytest.org/) test harnesses exist in the `tests` directory. Install minigte and the dev dependencies from a clone of the repository with `python -m pip install -e . --group dev` (pip 25.1 or newer), then run:
 
 ```sh
 python -m pytest

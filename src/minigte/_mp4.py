@@ -31,6 +31,8 @@ import os
 import struct
 from collections import namedtuple
 
+from ._errors import MP4Error
+
 GPMD = b'gpmd'
 
 # Header of a box: type (4 bytes), start of payload, end of box (absolute offsets)
@@ -38,10 +40,6 @@ Box = namedtuple('Box', ['type', 'start', 'end'])
 
 # Information on the gpmd track found in the file
 Track = namedtuple('Track', ['index', 'track_id', 'handler_name', 'sample_offsets', 'sample_sizes'])
-
-
-class MP4Error(Exception):
-    """The file is not a valid (or not a supported) MP4 file."""
 
 
 # --- generic box walking ----------------------------------------------------------

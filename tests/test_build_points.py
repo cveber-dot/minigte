@@ -1,17 +1,18 @@
-"""Unit tests for cli.BuildGPSPoints: KLV records -> GPS points."""
+"""Unit tests for BuildGPSPoints: KLV records -> GPS points."""
 
 from datetime import datetime, timedelta, timezone
+import logging
 from types import SimpleNamespace
 
 import pytest
 
-from minigte import cli
-from minigte.fourCC import GPSData, GPS9Data, KARMAGPSData, SYSTData
+from minigte import _cli as cli
+from minigte._fourCC import GPSData, GPS9Data
+from minigte._points import BuildGPSPoints
 
 GPSU = datetime(2019, 2, 18, 12, 0, 0)
 SCAL5 = (10000000, 10000000, 1000, 1000, 100)
 SCAL9 = (10000000, 10000000, 1000, 1000, 100, 1, 1000, 100, 1)
-SCAL_KARMA = (1000000, 10000000, 10000000, 1000, 100, 100, 100, 100, 1, 1)
 
 GPS5_A = GPSData(404000000, -37000000, 650000, 5000, 600)
 GPS5_B = GPSData(404000100, -37000100, 651000, 5100, 610)
@@ -41,17 +42,8 @@ def gps9_stream(*items):
     return [rec('DVNM', 'HERO11 Black'), rec('SCAL', SCAL9), rec('GPS9', list(items))]
 
 
-def karma_stream():
-    return [rec('DVNM', 'GoPro Karma'),
-            rec('SCAL', (1000000, 1000)),
-            rec('SYST', SYSTData(5000000, 1600000000000)),
-            rec('SCAL', SCAL_KARMA),
-            rec('GPSF', 3),
-            rec('GPRI', KARMAGPSData(0, 404000000, -37000000, 650000, 500, 600, 0, 0, 0, 0))]
-
-
 def build(records, **kwargs):
-    return cli.BuildGPSPoints(records, **kwargs)
+    return BuildGPSPoints(records, **kwargs)
 
 
 # --- GPS5 -------------------------------------------------------------------
@@ -65,6 +57,7 @@ def test_gps5_points_are_scaled_and_timed():
     p = points[0]
     assert (p.latitude, p.longitude, p.elevation, p.speed) == pytest.approx((40.4, -3.7, 650.0, 5.0))
     assert p.name == 'GPS5'
+    assert (p.speed3d, p.fix, p.dop) == (6.0, 3, None)
     # GPS5 samples are spread at 18 Hz from the GPSU timestamp
     assert points[0].time == GPSU
     assert points[1].time == GPSU + timedelta(seconds=1 / 18.0)
@@ -134,6 +127,7 @@ def test_gps9_points_use_their_own_timestamp():
     p = points[0]
     assert (p.latitude, p.longitude, p.elevation, p.speed) == pytest.approx((40.4, -3.7, 650.0, 5.0))
     assert p.name == 'GPS9'
+    assert (p.speed3d, p.fix, p.dop) == (6.0, 3, 150)
     assert p.time == expected_time
     assert start_time == expected_time
     assert stats['ok'] == 1
@@ -150,45 +144,31 @@ def test_gps9_empty_sample():
     assert stats['empty'] == 1
 
 
-# --- Karma (GPRI + SYST) ------------------------------------------------------
-
-def test_karma_points_use_syst_time():
-    points, _, device, stats = build(karma_stream())
-    assert device == 'GoPro Karma'
-    assert len(points) == 1
-    p = points[0]
-    assert (p.latitude, p.longitude, p.elevation) == pytest.approx((40.4, -3.7, 650.0))
-    assert p.time == datetime.fromtimestamp(1600000000, tz=timezone.utc)
-    assert stats['ok'] == 1
-
-
-def test_karma_point_without_syst_is_ignored():
-    records = [r for r in karma_stream() if r.fourCC != 'SYST']
-    points, _, _, _ = build(records)
-    assert points == []
-
-
-def test_karma_empty_point():
-    records = karma_stream()[:-1] + [rec('GPRI', KARMAGPSData(0, 0, 0, 0, 0, 0, 0, 0, 0, 0))]
-    _, _, _, stats = build(records)
-    assert stats['empty'] == 1
+def test_karma_records_are_ignored():
+    """The Karma drone is not supported: its GPS records (GPRI) are not even counted."""
+    points, start_time, _, stats = build([rec('SYST', b'raw'), rec('GPRI', b'raw')])
+    assert (points, start_time) == ([], None)
+    assert sum(stats.values()) == 0
 
 
 # --- status messages ------------------------------------------------------------
 
-def test_gpsf_change_is_reported(capsys):
+def test_gpsf_change_is_reported(caplog):
+    caplog.set_level(logging.INFO, logger='minigte')
     build(gps5_stream(GPS5_A, fix=3))
-    assert 'GPSFIX change to 3 [lock 3D (ok)]' in capsys.readouterr().out
+    assert 'GPSFIX change to 3 [lock 3D (ok)]' in caplog.text
 
 
-def test_gpsp_change_is_reported(capsys):
+def test_gpsp_change_is_reported(caplog):
+    caplog.set_level(logging.INFO, logger='minigte')
     build(gps5_stream(GPS5_A, gpsp=150))
-    assert 'GPSP change to 150 [Excellent]' in capsys.readouterr().out
+    assert 'GPSP change to 150 [Excellent]' in caplog.text
 
 
-def test_unexpected_gpsf_value_does_not_crash(capsys):
+def test_unexpected_gpsf_value_does_not_crash(caplog):
+    caplog.set_level(logging.INFO, logger='minigte')
     points, _, _, stats = build(gps5_stream(GPS5_A, fix=1))
-    assert 'GPSFIX change to 1 [unknown]' in capsys.readouterr().out
+    assert 'GPSFIX change to 1 [unknown]' in caplog.text
     # only GPSF == 0 counts as "no fix"
     assert len(points) == 1
     assert stats['badfix'] == 0
@@ -223,7 +203,6 @@ def test_print_stats_time_shift_message(capsys, shift, message):
 STREAMS = {
     'GPS5': lambda: gps5_stream(GPS5_A, GPS5_B),
     'GPS9': lambda: gps9_stream(gps9(secs=3600500), gps9(secs=3601500)),
-    'Karma': karma_stream,
 }
 
 

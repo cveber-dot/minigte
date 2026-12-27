@@ -5,7 +5,7 @@ import struct
 
 import pytest
 
-from minigte import cli, __version__
+from minigte import __version__, _cli as cli
 
 
 # --- parseArgs --------------------------------------------------------------------
@@ -150,3 +150,19 @@ def test_mp4_without_telemetry_track(tmp_path, mp4_file, capsys):
         assert cli.main([*options, str(path)]) == 1
         assert 'has no GoPro telemetry (gpmd) track' in capsys.readouterr().err
     assert sorted(p.name for p in tmp_path.iterdir()) == ['edited.MP4']
+
+
+def test_verbosity(hero06_bin, capsys):
+    def output(*options):
+        assert cli.main(['-b', '--gpx', *options, str(hero06_bin)]) == 0
+        return capsys.readouterr().out
+
+    out = output()
+    assert 'GPSFIX change to' in out
+    assert 'Reading binary file' not in out
+    out = output('-v')
+    assert 'Reading binary file' in out
+    assert 'fourCC=' not in out
+    assert 'fourCC=GPS5' in output('-vvv')
+    # nothing of the previous runs is left behind
+    assert 'Reading binary file' not in output()

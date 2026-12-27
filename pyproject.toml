@@ -14,7 +14,7 @@ authors = [
   { name = "Christophe Veber", email = "christophe@veber.de" },
 ]
 keywords = ["gopro", "gps", "gpmf", "gpx", "kml", "csv", "telemetry", "mp4"]
-dependencies = []
+dependencies = ["pandas>=2.2"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
@@ -37,7 +37,7 @@ Repository = "https://github.com/cveber-dot/minigte"
 Issues = "https://github.com/cveber-dot/minigte/issues"
 
 [project.scripts]
-minigte = "minigte.cli:main"
+minigte = "minigte._cli:main"
 
 [dependency-groups]
 dev = [
@@ -60,3 +60,5 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Test the code in src, even if another minigte is installed in the environment
+pythonpath = ["src"]

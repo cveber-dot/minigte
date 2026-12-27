@@ -7,7 +7,7 @@ import struct
 import pytest
 
 from conftest import mp4_box
-from minigte import cli, mp4
+from minigte import _cli as cli, _mp4 as mp4
 
 VIDEO = (b'avc1', [b'V' * 40, b'W' * 41, b'X' * 42, b'Y' * 43, b'Z' * 44], 'GoPro AVC')
 AUDIO = (b'mp4a', [b'a' * 7, b'b' * 7, b'c' * 7], 'GoPro AAC')

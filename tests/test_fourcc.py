@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from minigte import fourCC
+from minigte import _fourCC as fourCC
 
 
 def fake_klv(type_char, size, repeat, rawdata, fourcc='TEST'):
@@ -130,27 +130,6 @@ def test_gps9_decodes_repeated_samples():
 
 def test_gps9_without_data_returns_one_empty_point():
     assert fourCC.LabelGPS9().Build(fake_klv('?', 32, 0, None)) == [fourCC.GPS9Data(*([0] * 9))]
-
-
-# --- Karma drone: GPRI / SYST -----------------------------------------------
-
-def test_gpri_decodes_karma_gps_record():
-    values = (1234567, 404000000, -37000000, 650000, 500, 600, 1, 2, 3, 4)
-    raw = struct.pack('>Q3l4H2B', *values)
-    assert fourCC.LabelGPRI().Build(fake_klv('?', 30, 1, raw)) == fourCC.KARMAGPSData(*values)
-
-
-def test_gpri_without_data_returns_empty_point():
-    assert fourCC.LabelGPRI().Build(fake_klv('?', 30, 0, None)) == fourCC.GPSData(0, 0, 0, 0, 0)
-
-
-def test_syst_decodes_two_uint64():
-    raw = struct.pack('>2Q', 157543570, 1491123456789)
-    assert fourCC.LabelSYST().Build(fake_klv('?', 16, 1, raw)) == fourCC.SYSTData(157543570, 1491123456789)
-
-
-def test_syst_without_data_returns_zeros():
-    assert fourCC.LabelSYST().Build(fake_klv('?', 16, 0, None)) == fourCC.SYSTData(0, 0)
 
 
 # --- GPSP translation -------------------------------------------------------

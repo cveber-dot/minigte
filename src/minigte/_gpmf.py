@@ -8,10 +8,11 @@
 
 # Modified 2026 by Christophe Veber for minigte
 # (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
-#   - the gpmd track is read from the MP4 file in pure Python (minigte.mp4)
+#   - the gpmd track is read from the MP4 file in pure Python (minigte._mp4)
 #     instead of calling ffprobe/ffmpeg
 #   - NoTelemetryError for MP4 files without a gpmd track
 #   - unknown fourCC labels are reported once per stream, not per record
+#   - messages are logged instead of printed
 #
 
 # based on the info from:
@@ -21,26 +22,23 @@
 
 
 import array
+import logging
 import os
-import struct
-import sys
 
-from .klvdata import KLVData
-from . import fourCC
-from . import mp4
+from ._klvdata import KLVData
+from . import _fourCC as fourCC
+from . import _mp4 as mp4
+from ._errors import NoTelemetryError
 
 ISSUE_URL = "https://github.com/cveber-dot/minigte/issues"
 
+logger = logging.getLogger("minigte")
 
-class NoTelemetryError(Exception):
-    """The MP4 file has no GoPro telemetry (gpmd) track."""
+# Below logging.DEBUG: the full contents of every record
+TRACE = 5
 
 
 class GpmfFileReader:
-    def __init__(self, verbose=0):
-        self.verbose = verbose
-
-
     def readRawTelemetryFromMP4(self, filename):
         """read the data of the metadata (gpmd) track from the video.
         """
@@ -54,9 +52,8 @@ class GpmfFileReader:
                                    "camera, or it was edited/re-encoded by a tool that dropped the metadata."
                                    % filename)
 
-        if self.verbose:
-            print("Working on file %s track %s (id %s, %s, %d samples)"
-                  % (filename, track.index, track.track_id, track.handler_name or 'gpmd', len(track.sample_sizes)))
+        logger.debug("Working on file %s track %s (id %s, %s, %d samples)",
+                     filename, track.index, track.track_id, track.handler_name or 'gpmd', len(track.sample_sizes))
 
         metadata_raw = mp4.extract_gpmd(filename, track)
 
@@ -68,8 +65,7 @@ class GpmfFileReader:
         if not os.path.exists(filename):
             raise FileNotFoundError("Can't open %s" % filename)
 
-        if self.verbose:
-            print("Reading binary file %s" % filename)
+        logger.debug("Reading binary file %s", filename)
 
         fd = open(filename, 'rb')
         metadata_raw = fd.read()
@@ -78,7 +74,7 @@ class GpmfFileReader:
         return metadata_raw
 
 
-def parseStream(data_raw, verbose=0):
+def parseStream(data_raw):
     """
     main code that reads the points
     """
@@ -96,11 +92,10 @@ def parseStream(data_raw, verbose=0):
             unknown_labels.add(klv.fourCC)
         if not klv.skip():
             klvlist.append(klv)
-            if verbose == 3:
-                print(klv)
+            logger.log(TRACE, "%s", klv)
         else:
             if klv:
-                print("Warning, skipping klv", klv)
+                logger.info("Warning, skipping klv %s", klv)
             else:
                 # unknown label
                 pass
@@ -111,7 +106,7 @@ def parseStream(data_raw, verbose=0):
             #print(">offset:%d length:%d padded:%d" % (offset, length, padded_length))
 
     if unknown_labels:
-        print("Warning: unknown telemetry labels ignored: %s (please report them at %s)"
-              % (', '.join(sorted(unknown_labels)), ISSUE_URL), file=sys.stderr)
+        logger.warning("Warning: unknown telemetry labels ignored: %s (please report them at %s)",
+                       ', '.join(sorted(unknown_labels)), ISSUE_URL)
 
     return(klvlist)

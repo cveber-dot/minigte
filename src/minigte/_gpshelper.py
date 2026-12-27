@@ -8,6 +8,7 @@
 # Modified 2026 by Christophe Veber for minigte
 # (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
 #   - GPSPoint's default time is the creation time instead of the import time
+#   - GPSPoint holds the 3D speed, GPS fix and dilution of precision
 #
 
 
@@ -18,13 +19,18 @@ import csv
 
 
 class GPSPoint:
-    def __init__(self, latitude=0.0, longitude=0.0, elevation=0.0, time=None, speed=0.0, name=''):
+    def __init__(self, latitude=0.0, longitude=0.0, elevation=0.0, time=None, speed=0.0, name='',
+                 speed3d=None, fix=None, dop=None):
         self.latitude = latitude
         self.longitude = longitude
         self.elevation = elevation
         # Default to the creation time (not the import time, as a default argument would).
         self.time = time if time is not None else datetime.now()
         self.speed = speed
+        # GPS quality and 3D speed; None if not recorded
+        self.speed3d = speed3d
+        self.fix = fix  # 0: no fix, 2: 2D, 3: 3D
+        self.dop = dop  # dilution of precision x100
         # extensions
         self.hr = 0
         self.cad = 0

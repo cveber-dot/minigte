@@ -7,8 +7,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from minigte import gpshelper
-from minigte.gpshelper import GPSPoint
+from minigte import _gpshelper as gpshelper
+from minigte._gpshelper import GPSPoint
 
 GPX_NS = {'gpx': 'http://www.topografix.com/GPX/1/1'}
 KML_NS = {'kml': 'http://www.opengis.net/kml/2.2'}

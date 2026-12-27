@@ -8,7 +8,7 @@
 
 import struct
 
-from . import fourCC
+from . import _fourCC as fourCC
 
 
 class KLVData:
