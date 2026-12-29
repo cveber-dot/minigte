@@ -26,4 +26,5 @@ test/parse.py
 
 # local environments / tool caches
 .venv/
+venv/
 .pytest_cache/
