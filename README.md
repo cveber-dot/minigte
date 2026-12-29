@@ -125,7 +125,17 @@ Use `fix` and `dop` to filter out inaccurate points:
 good = df[(df["fix"] == 3) & (df["dop"] < 500)]
 ```
 
-`read_gps()` returns a `Track` instead:
+`read_dataframe()` accepts these options, for example `minigte.read_dataframe("GH010159.MP4", skip_bad_fix=True)`:
+
+| Option | Default | Meaning | Command line |
+|---|---|---|---|
+| `binary` | `False` | the file is a raw telemetry dump, not an MP4 file | `-b` |
+| `skip_bad_fix` | `False` | drop points recorded without GPS fix | `-s` |
+| `skip_high_dop` | `False` | drop points with a dilution of precision above `dop_limit` | `--skip-dop` |
+| `dop_limit` | `2000` | dilution of precision limit (x100) | `--dop-limit` |
+| `time_shift` | `0` | seconds added to all timestamps (negative: earlier) | `--time-shift` |
+
+`read_gps()` accepts the same options, but returns a `Track`:
 
 ```python
 track = minigte.read_gps("GH010159.MP4", skip_bad_fix=True, time_shift=3600)
@@ -139,16 +149,6 @@ for p in track.points:
 track.to_gpx("track.gpx")    # also to_kml() and to_csv(); without a path, they only return the text
 df = track.to_dataframe()
 ```
-
-`read_gps()` and `read_dataframe()` accept the same options:
-
-| Option | Default | Command line |
-|---|---|---|
-| `binary` | `False` | `-b` |
-| `skip_bad_fix` | `False` | `-s` |
-| `skip_high_dop` | `False` | `--skip-dop` |
-| `dop_limit` | `2000` | `--dop-limit` |
-| `time_shift` | `0` | `--time-shift` |
 
 `read_telemetry()` returns the raw `gpmd` track of an MP4 file as `bytes` (command line: `-d`).
 

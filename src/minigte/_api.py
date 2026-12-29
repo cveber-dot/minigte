@@ -142,11 +142,20 @@ def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop
     return Track(device, _as_utc(start_time), points, stats)
 
 
-def read_dataframe(file, **options):
+def read_dataframe(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=2000, time_shift=0):
     """
     Read the GPS track of a GoPro MP4 file and return it as a pandas DataFrame.
 
-    Shortcut for read_gps(file, **options).to_dataframe(): see read_gps() for
-    the options and errors, and Track.to_dataframe() for the columns.
+    binary:        file is a raw telemetry dump instead of an MP4 file
+    skip_bad_fix:  drop points recorded without GPS fix
+    skip_high_dop: drop points with a dilution of precision (x100) above dop_limit
+    time_shift:    seconds added to all timestamps (negative: earlier)
+
+    See Track.to_dataframe() for the columns. Raises the same errors as
+    read_gps(); if all points are empty or skipped, the DataFrame has no rows.
+
+    Shortcut for read_gps(...).to_dataframe(). Use read_gps() to also get the
+    camera name and statistics, or to write GPX, KML or CSV files.
     """
-    return read_gps(file, **options).to_dataframe()
+    return read_gps(file, binary=binary, skip_bad_fix=skip_bad_fix, skip_high_dop=skip_high_dop,
+                    dop_limit=dop_limit, time_shift=time_shift).to_dataframe()

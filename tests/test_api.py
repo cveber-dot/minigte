@@ -1,6 +1,7 @@
 """Unit tests for the public API (names exported by the minigte package)."""
 
 from datetime import timedelta, timezone
+import inspect
 import logging
 from pathlib import Path
 import struct
@@ -160,6 +161,22 @@ def test_dataframe_matches_csv(samples_dir, sample):
     assert df['source'].tolist() == expected['name'].tolist()
     for column in ('time', 'latitude', 'longitude', 'elevation', 'speed'):
         assert df[column].tolist() == expected[column].tolist(), column
+
+
+def test_read_dataframe_has_the_options_of_read_gps():
+    assert inspect.signature(minigte.read_dataframe) == inspect.signature(minigte.read_gps)
+
+
+@pytest.mark.parametrize("options", [
+    {'skip_bad_fix': True},
+    {'skip_high_dop': True, 'dop_limit': 300},
+    {'time_shift': -5},
+])
+def test_read_dataframe_passes_the_options_on(samples_dir, options):
+    path = samples_dir / 'hero06+ble.bin'  # has points without fix and with a high DOP
+    df = minigte.read_dataframe(path, binary=True, **options)
+    assert df.equals(minigte.read_gps(path, binary=True, **options).to_dataframe())
+    assert not df.equals(minigte.read_dataframe(path, binary=True))
 
 
 @pytest.mark.parametrize("sample, speed3d, fix, dop", [('hero07', 0.14, 3, 154), ('hero11', 1.46, 3, 396)])
