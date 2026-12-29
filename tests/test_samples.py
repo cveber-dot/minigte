@@ -12,7 +12,9 @@ from minigte import _cli as cli, _gpmf as gpmf
                                         'hero06.bin',
                                         'hero07.bin',
                                         'hero11.bin',
-                                        'hero13.bin'])
+                                        'hero13.bin',
+                                        'Mission1Pro_motionlapse.bin',
+                                        'Mission1Pro_stationarylapse.bin'])
 def test_sample_set(tmp_path: Path, samples_dir: Path, sample_bin: str):
     sample_path = samples_dir / sample_bin
 
