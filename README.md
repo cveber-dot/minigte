@@ -65,9 +65,10 @@ options:
   -d, --dump            only dump the raw gpmd telemetry of the MP4 file to
                         <file>.bin
   -s, --skip            Skip bad points (GPSFIX=0)
-  --skip-dop            Skip high Dilution of Precision points (GPSP>X)
+  --skip-dop            Skip high Dilution of Precision points (DOP>X)
   --dop-limit DOP_LIMIT
-                        Dilution of Precision limit
+                        Dilution of Precision limit (default: 20; under 5 is
+                        good)
   --time-shift TIME_SHIFT
                         Shift all timestamps by X seconds (positive: later,
                         negative: earlier)
@@ -106,23 +107,31 @@ import minigte
 df = minigte.read_dataframe("GH010159.MP4")
 ```
 
-The DataFrame has one row per GPS point:
+The DataFrame has one row per GPS point. The names of the GPS columns start with the GPS record type: `GPS9` from the HERO11 on,
+`GPS5` on older cameras.
 
 | Column | Content |
 |---|---|
-| `time` | timestamp (UTC, timezone-aware) |
-| `latitude`, `longitude` | position in degrees |
-| `elevation` | elevation in m |
-| `speed` | 2D speed in m/s |
-| `speed3d` | 3D speed in m/s |
-| `fix` | GPS fix: `0` (none), `2` (2D) or `3` (3D) |
-| `dop` | dilution of precision x100, the same unit as `dop_limit`; under 500 is good |
-| `source` | GPS record type: `GPS5` or `GPS9` |
+| `STMP` | time stamp of the camera in seconds, usually since the start of the recording |
+| `datetime` | date and time of `STMP` (UTC, timezone-aware), see [below](#date-and-time) |
+| `GPS9_time` | GPS time of the point (UTC, timezone-aware) |
+| `GPS9_latitude`, `GPS9_longitude` | position in degrees |
+| `GPS9_elevation` | elevation in m |
+| `GPS9_speed` | 2D speed in m/s |
+| `GPS9_speed3d` | 3D speed in m/s |
+| `GPS9_fix` | GPS fix: `0` (none), `2` (2D) or `3` (3D) |
+| `GPS9_dop` | dilution of precision; under 5 is good |
 
-Use `fix` and `dop` to filter out inaccurate points:
+Use the fix and the dilution of precision to filter out inaccurate points:
 
 ```python
-good = df[(df["fix"] == 3) & (df["dop"] < 500)]
+good = df[(df["GPS9_fix"] == 3) & (df["GPS9_dop"] < 5)]
+```
+
+For code that works with all cameras, remove the record type from the names:
+
+```python
+df.columns = df.columns.str.replace("^GPS[59]_", "", regex=True)    # STMP, datetime, time, latitude, ...
 ```
 
 `read_dataframe()` accepts these options, for example `minigte.read_dataframe("GH010159.MP4", skip_bad_fix=True)`:
@@ -132,16 +141,59 @@ good = df[(df["fix"] == 3) & (df["dop"] < 500)]
 | `binary` | `False` | the file is a raw telemetry dump, not an MP4 file | `-b` |
 | `skip_bad_fix` | `False` | drop points recorded without GPS fix | `-s` |
 | `skip_high_dop` | `False` | drop points with a dilution of precision above `dop_limit` | `--skip-dop` |
-| `dop_limit` | `2000` | dilution of precision limit (x100) | `--dop-limit` |
-| `time_shift` | `0` | seconds added to all timestamps (negative: earlier) | `--time-shift` |
+| `dop_limit` | `20` | dilution of precision limit | `--dop-limit` |
+| `time_shift` | `0` | seconds added to all timestamps, except `STMP` (negative: earlier) | `--time-shift` |
 
-`read_gps()` accepts the same options, but returns a `Track`:
+### All telemetry
+
+With `tags`, `read_dataframe()` returns other telemetry than the GPS track, in a single DataFrame per file:
+
+```python
+df = minigte.read_dataframe("GH010159.MP4", tags="all")              # everything
+df = minigte.read_dataframe("GH010159.MP4", tags=["GPS9", "ACCL"])   # only these FourCCs
+```
+
+There is one row per time stamp. The first columns are `STMP` and `datetime`, as in the GPS DataFrame. The other columns
+start with the FourCC and are empty in rows where the camera recorded no such value. Values recorded for the same image share a row; GPS and motion sensors usually have time stamps of their own.
+
+| Columns | Content |
+|---|---|
+| `GPS9_time`, `GPS9_latitude`, ... | the same columns as in the GPS DataFrame above; also `GPS5_...` |
+| `ACCL_x`, `ACCL_y`, `ACCL_z` | acceleration in m/s² |
+| `GYRO_x`, `GYRO_y`, `GYRO_z` | rotation rate in rad/s |
+| `ACCL_temperature`, `GYRO_temperature` | sensor temperature in °C |
+| `GRAV_x`, `GRAV_y`, `GRAV_z` | direction of gravity |
+| `CORI_1` to `CORI_4`, `IORI_1` to `IORI_4` | camera and image orientation (quaternions, scalar first) |
+| `SHUT`, `ISOE`, `WBAL` | exposure time in s, ISO, color temperature in K |
+| `WRGB_red`, `WRGB_green`, `WRGB_blue` | white balance gains |
+| `YAVG`, `UNIF` | average brightness (0 to 255), uniformity (0 to 1) |
+| `SCEN_SNOW`, `SCEN_URBA`, ... | probability of each scene class |
+| `HUES_1_hue`, `HUES_1_weight`, ... | three predominant hues in degrees on the color circle (0 red, 120 green, 240 blue), and their weights |
+| `FACE_count`, `FACE_1_x`, ... | number of faces, and position and size of each |
+
+Other FourCCs are named the same way, with numbered columns if their meaning is not known. The internal data `LOGS`,
+`GPDP` and `GPDH` are only returned if they are named in `tags`. HERO5 to HERO7, and partly the Fusion, record no time
+stamps: their rows are appended at the end with an empty `STMP`. The options for the GPS track, such as `skip_bad_fix`,
+cannot be combined with `tags`.
+
+### Date and time
+
+The camera records a GPS time only for the GPS points. The column `datetime` has it for every row: a
+straight line through the GPS points converts `STMP` to UTC. Only points with a 3D fix and a DOP below 5 are used. The
+line bridges gaps in the GPS reception, for example in a tunnel, and corrects the drift of the camera clock in recordings
+of 2 minutes or more. Since the GPS points of the camera have a jitter of up to 100 ms, expect an accuracy of about
+50 ms, and of about 0.2 s if there is only `GPS5`. `datetime` is empty without GPS reception, and for rows without `STMP`.
+
+### Track
+
+`read_gps()` accepts the same options as `read_dataframe()`, except `tags`, and returns a `Track`:
 
 ```python
 track = minigte.read_gps("GH010159.MP4", skip_bad_fix=True, time_shift=3600)
 
 track.device             # e.g. "Hero7 Black"
 track.start_time         # datetime (UTC)
+track.source             # GPS record type: "GPS5" or "GPS9"
 track.stats              # number of good, bad, skipped and empty points
 for p in track.points:
     print(p.time, p.latitude, p.longitude, p.elevation, p.speed)
@@ -153,7 +205,7 @@ df = track.to_dataframe()
 `read_telemetry()` returns the raw `gpmd` track of an MP4 file as `bytes` (command line: `-d`).
 
 A missing file raises `FileNotFoundError`. All other errors are subclasses of `minigte.MinigteError`: `MP4Error` (not a valid
-MP4 file), `NoTelemetryError` (no `gpmd` track) and `NoGPSDataError` (GPS was switched off). If all points were skipped,
+MP4 file), `InvalidTelemetryError` (damaged telemetry, only with `tags`), `NoTelemetryError` (no `gpmd` track) and `NoGPSDataError` (GPS was switched off). If all points were skipped,
 no error is raised, and the track or DataFrame is empty.
 
 The API prints nothing. Its messages go to the logger `minigte` of Python's `logging` module.
