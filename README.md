@@ -226,6 +226,10 @@ Read the following thread for more info:
 
 # Technical info
 
+[GPMF Telemetry: Attributes, Hierarchy, Units and Scaling](https://github.com/cveber-dot/minigte/blob/master/docs/gpmf-telemetry-attributes.md)
+describes the telemetry of the HERO11, HERO13 and MISSION 1: which data the camera records, how they are organized
+hierarchically (devices, streams, metadata and measurement data), and how to convert them to physical units and UTC.
+
 To get the **gpmd** data, we need to explore the MP4 container, and extract the stream marked as *gpmd*. minigte does it
 itself, in pure Python ([`minigte/_mp4.py`](src/minigte/_mp4.py)): it reads the track list in the `moov` box, picks the
 track whose sample description is `gpmd`, and concatenates its samples using the sample tables (`stsz`/`stz2`, `stsc`,
