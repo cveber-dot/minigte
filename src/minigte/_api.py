@@ -1,17 +1,24 @@
 """Implementation of the public API, which is exported by the package's __init__."""
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import logging
 
 from . import _gpmf as gpmf
 from . import _gpshelper as gpshelper
-from ._errors import NoGPSDataError
+from ._clock import to_datetime
+from ._errors import InvalidTelemetryError, NoGPSDataError
 from ._gpshelper import GPSPoint
 from ._points import BuildGPSPoints
+from ._table import build_table, gps_time_stamps
+
+logger = logging.getLogger("minigte")
 
 # A library stays silent unless the application configures logging.
-logging.getLogger("minigte").addHandler(logging.NullHandler())
+logger.addHandler(logging.NullHandler())
+
+# The cameras record at most 99.99. A higher limit is most likely a DOP x100, as used until version 0.5.0.
+MAX_DOP = 100
 
 
 def _as_utc(time):
@@ -37,11 +44,17 @@ class Track:
     stats:      number of GPS records by outcome: ok, badfix, badfixskip, empty,
                 baddop, baddopskip. Cameras that record both GPS5 and GPS9 have
                 both counted here, but only the GPS9 ones in points.
+    source:     GPS record type of the points, "GPS5" or "GPS9"; the column names
+                of to_dataframe() start with it
     """
     device: str
     start_time: datetime | None
     points: list[GPSPoint]
     stats: dict[str, int]
+    source: str
+    # For the time stamps of to_dataframe(), which are only calculated there
+    _data: bytes = field(default=b'', repr=False, compare=False)
+    _time_shift: float = field(default=0, repr=False, compare=False)
 
     def to_gpx(self, path=None):
         """Return the track as GPX text; also write it to path, if given."""
@@ -68,10 +81,14 @@ class Track:
         """
         Return the track as a pandas DataFrame with one row per point.
 
-        Columns: time (UTC, timezone-aware), latitude and longitude (degrees),
+        The first columns are STMP, the time stamp of the camera in seconds, and
+        datetime, the time in UTC calculated from it (see read_dataframe()).
+
+        The names of the others start with the GPS record type, as with the option
+        tags of read_dataframe(): GPS9_time, or GPS5_time on cameras up to HERO10.
+        They are: time (UTC, timezone-aware), latitude and longitude (degrees),
         elevation (m), speed (2D, m/s), speed3d (m/s), fix (0: no fix, 2: 2D,
-        3: 3D), dop (dilution of precision x100, like dop_limit of read_gps())
-        and source (GPS record type: "GPS5" or "GPS9").
+        3: 3D) and dop (dilution of precision, under 5 is good).
         """
         # Imported here because it is slow, and the command line does not need it.
         import pandas as pd
@@ -83,7 +100,7 @@ class Track:
             # Int64 (unlike int64) allows missing values
             return pd.Series([getattr(p, attribute) for p in self.points], dtype="Int64")
 
-        return pd.DataFrame({
+        table = pd.DataFrame({
             "time": pd.to_datetime([p.time for p in self.points], utc=True),
             "latitude": floats("latitude"),
             "longitude": floats("longitude"),
@@ -91,9 +108,20 @@ class Track:
             "speed": floats("speed"),
             "speed3d": floats("speed3d"),
             "fix": integers("fix"),
-            "dop": integers("dop"),
-            "source": pd.Series([p.name for p in self.points], dtype="str"),
-        })
+            "dop": floats("dop"),
+        }).add_prefix(f"{self.source}_")
+
+        try:
+            stamps, clock = gps_time_stamps(self._data, self.source)
+        except InvalidTelemetryError as e:
+            # The points were readable, so return them without time stamps.
+            logger.warning("Warning: no time stamps: %s", e)
+            stamps, clock = [], None
+        indexes = [p._index for p in self.points]
+        table.insert(0, "STMP", pd.Series([stamps[i] if i is not None and i < len(stamps) else None
+                                           for i in indexes], dtype="float64"))
+        table.insert(1, "datetime", to_datetime(clock, table["STMP"]) + timedelta(seconds=self._time_shift))
+        return table
 
 
 def read_telemetry(file):
@@ -108,26 +136,31 @@ def read_telemetry(file):
     return gpmf.GpmfFileReader().readRawTelemetryFromMP4(file)
 
 
-def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=2000, time_shift=0):
+def _read_raw(file, binary):
+    if binary:
+        return gpmf.GpmfFileReader().readRawTelemetryFromBinary(file)
+    return read_telemetry(file)
+
+
+def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=20, time_shift=0):
     """
     Read the GPS track of a GoPro MP4 file and return it as a Track.
 
     binary:        file is a raw telemetry dump instead of an MP4 file
     skip_bad_fix:  drop points recorded without GPS fix
-    skip_high_dop: drop points with a dilution of precision (x100) above dop_limit
+    skip_high_dop: drop points with a dilution of precision (DOP) above dop_limit
     time_shift:    seconds added to all timestamps (negative: earlier)
 
     Raises FileNotFoundError, MP4Error, NoTelemetryError, or NoGPSDataError if
     the telemetry has no GPS records. If there are records, but all of them are
     empty or skipped, the returned Track has no points.
     """
-    if binary:
-        raw_data = gpmf.GpmfFileReader().readRawTelemetryFromBinary(file)
-    else:
-        raw_data = read_telemetry(file)
-
+    if dop_limit > MAX_DOP:
+        raise ValueError("dop_limit must be a real DOP such as 5, not multiplied by 100")
+    raw_data = _read_raw(file, binary)
+    records = list(gpmf.parseStream(raw_data))
     points, start_time, device, stats = BuildGPSPoints(
-        gpmf.parseStream(raw_data), skip=skip_bad_fix, skipDop=skip_high_dop,
+        records, skip=skip_bad_fix, skipDop=skip_high_dop,
         dopLimit=dop_limit, timeShift=time_shift)
 
     if sum(stats.values()) == 0:
@@ -137,25 +170,51 @@ def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop
                              % (file, source))
 
     points = gpshelper._prioritize_gps9(points)
+    if points:
+        gps_type = points[0].name
+    else:
+        gps_type = "GPS9" if any(r.fourCC == "GPS9" for r in records) else "GPS5"
     for p in points:
         p.time = _as_utc(p.time)
-    return Track(device, _as_utc(start_time), points, stats)
+    return Track(device, _as_utc(start_time), points, stats, gps_type, raw_data, time_shift)
 
 
-def read_dataframe(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=2000, time_shift=0):
+def read_dataframe(file, *, tags=None, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=20,
+                   time_shift=0):
     """
-    Read the GPS track of a GoPro MP4 file and return it as a pandas DataFrame.
+    Read the telemetry of a GoPro MP4 file and return it as a pandas DataFrame.
 
+    By default, this is the GPS track, with one row per GPS point. The column
+    names start with the FourCC: GPS9_latitude, or GPS5_latitude on cameras up
+    to HERO10.
+
+    tags:          "all", or a list of FourCCs such as ["GPS9", "ACCL"]: return these
+                   streams instead, in one DataFrame with one row per time stamp
     binary:        file is a raw telemetry dump instead of an MP4 file
     skip_bad_fix:  drop points recorded without GPS fix
-    skip_high_dop: drop points with a dilution of precision (x100) above dop_limit
-    time_shift:    seconds added to all timestamps (negative: earlier)
+    skip_high_dop: drop points with a dilution of precision (DOP) above dop_limit
+    time_shift:    seconds added to all timestamps, except STMP (negative: earlier)
 
     See Track.to_dataframe() for the columns. Raises the same errors as
     read_gps(); if all points are empty or skipped, the DataFrame has no rows.
 
     Shortcut for read_gps(...).to_dataframe(). Use read_gps() to also get the
     camera name and statistics, or to write GPX, KML or CSV files.
+
+    The first column is STMP, the time stamp of the camera in seconds, and the
+    second is datetime, its date and time in UTC. The camera
+    does not record it: it is calculated from all GPS points with 3D fix and a
+    DOP below 5, and empty if there are not enough of them. HERO5
+    to HERO7, and partly the Fusion, record no time stamps: both columns are empty.
+
+    With tags, the columns are empty in rows where the stream has no value.
+    Streams without time stamps are appended at the end. The internal
+    data LOGS, GPDP and GPDH are not part of "all". The other options, except
+    binary, are for the GPS track only and cannot be combined with tags.
     """
+    if tags is not None:
+        if skip_bad_fix or skip_high_dop or dop_limit != 20 or time_shift:
+            raise ValueError("skip_bad_fix, skip_high_dop, dop_limit and time_shift cannot be combined with tags")
+        return build_table(_read_raw(file, binary), tags)
     return read_gps(file, binary=binary, skip_bad_fix=skip_bad_fix, skip_high_dop=skip_high_dop,
                     dop_limit=dop_limit, time_shift=time_shift).to_dataframe()

@@ -5,13 +5,14 @@ are internal and may change without notice.
 """
 
 # Defined before the imports: the build reads it from this file.
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from ._api import GPSPoint, Track, read_dataframe, read_gps, read_telemetry
-from ._errors import MinigteError, MP4Error, NoGPSDataError, NoTelemetryError
+from ._errors import InvalidTelemetryError, MinigteError, MP4Error, NoGPSDataError, NoTelemetryError
 
 __all__ = [
     "GPSPoint",
+    "InvalidTelemetryError",
     "MP4Error",
     "MinigteError",
     "NoGPSDataError",

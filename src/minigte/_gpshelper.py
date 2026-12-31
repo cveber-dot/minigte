@@ -30,7 +30,7 @@ class GPSPoint:
         # GPS quality and 3D speed; None if not recorded
         self.speed3d = speed3d
         self.fix = fix  # 0: no fix, 2: 2D, 3: 3D
-        self.dop = dop  # dilution of precision x100
+        self.dop = dop  # dilution of precision, under 5 is good
         # extensions
         self.hr = 0
         self.cad = 0
@@ -42,6 +42,8 @@ class GPSPoint:
         self.left_pedal_smoothness = 0
         self.left_torque_effectiveness = 0
         self.name = name
+        # number of the GPS sample in the file, counting skipped ones; None if unknown
+        self._index = None
 
 
 def UTCTime(timedata):

@@ -53,14 +53,14 @@ def log_level(verbose):
     return 1  # everything, including the contents of all records
 
 
-def print_stats(stats, device_name, dopLimit=2000, timeShift=0):
+def print_stats(stats, device_name, dopLimit=20, timeShift=0):
     """Print the statistics of a Track."""
     print("-- stats -----------------")
     total_points = sum(stats.values())
     print("Device: %s" % device_name)
     print("- Ok:              %5d" % stats['ok'])
     print("- GPSFIX=0 (bad):  %5d (skipped: %d)" % (stats['badfix'], stats['badfixskip']))
-    print("- GPSP>%4d (bad): %5d (skipped: %d)" % (dopLimit, stats['baddop'], stats['baddopskip']))
+    print("- DOP>%5g (bad): %5d (skipped: %d)" % (dopLimit, stats['baddop'], stats['baddopskip']))
     print("- Empty (No data): %5d" % stats['empty'])
     print("Total points:      %5d" % total_points)
     print("--------------------------")
@@ -76,8 +76,8 @@ def parseArgs(argv=None):
     parser.add_argument("-b", "--binary", help="read data from bin file", action="store_true")
     parser.add_argument("-d", "--dump", help="only dump the raw gpmd telemetry of the MP4 file to <file>.bin", action="store_true", default=False)
     parser.add_argument("-s", "--skip", help="Skip bad points (GPSFIX=0)", action="store_true", default=False)
-    parser.add_argument("--skip-dop", help="Skip high Dilution of Precision points (GPSP>X)", action="store_true", default=False)
-    parser.add_argument("--dop-limit", help="Dilution of Precision limit", default=2000, type=int)
+    parser.add_argument("--skip-dop", help="Skip high Dilution of Precision points (DOP>X)", action="store_true", default=False)
+    parser.add_argument("--dop-limit", help="Dilution of Precision limit (default: 20; under 5 is good)", default=20, type=float)
     parser.add_argument("--time-shift", help="Shift all timestamps by X seconds (positive: later, negative: earlier)", default=0, type=int)
     parser.add_argument("--gpx", help="Generate only GPX output", action="store_true", default=False)
     parser.add_argument("--kml", help="Generate only KML output", action="store_true", default=False)
@@ -88,6 +88,8 @@ def parseArgs(argv=None):
     args = parser.parse_args(argv)
     if args.dump and args.binary:
         parser.error("-d/--dump reads an MP4 file and cannot be combined with -b/--binary")
+    if args.dop_limit > 100:
+        parser.error("--dop-limit is a real DOP such as 5, not multiplied by 100")
     return args
 
 
