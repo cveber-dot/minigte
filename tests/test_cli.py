@@ -16,17 +16,17 @@ def test_defaults():
     assert args.verbose is None
     assert not (args.binary or args.dump or args.skip or args.skip_dop)
     assert not (args.gpx or args.kml or args.csv)
-    assert args.dop_limit == 2000
+    assert args.dop_limit == 20
     assert args.time_shift == 0
 
 
 def test_all_options():
-    args = cli.parseArgs(['-vv', '-b', '-s', '--skip-dop', '--dop-limit', '500',
+    args = cli.parseArgs(['-vv', '-b', '-s', '--skip-dop', '--dop-limit', '2.5',
                           '--time-shift', '-3', '--gpx', '--kml', '--csv', 'dump.bin'])
     assert args.verbose == 2
     assert args.binary and args.skip and args.skip_dop
     assert args.gpx and args.kml and args.csv
-    assert args.dop_limit == 500
+    assert args.dop_limit == 2.5
     assert args.time_shift == -3
 
 
@@ -39,6 +39,13 @@ def test_dump_and_binary_are_exclusive(capsys):
         cli.parseArgs(['-d', '-b', 'dump.bin'])
     assert exc.value.code == 2
     assert 'cannot be combined' in capsys.readouterr().err
+
+
+def test_dop_limit_times_100_is_rejected(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.parseArgs(['--skip-dop', '--dop-limit', '500', 'GX010001.MP4'])
+    assert exc.value.code == 2
+    assert 'real DOP such as 5' in capsys.readouterr().err
 
 
 def test_file_is_required():

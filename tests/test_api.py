@@ -15,7 +15,16 @@ import minigte
 
 
 SAMPLES = ['fusion', 'hero05', 'hero06+ble', 'hero06', 'hero07', 'hero11', 'hero13']
-COLUMNS = ['time', 'latitude', 'longitude', 'elevation', 'speed', 'speed3d', 'fix', 'dop', 'source']
+COLUMNS = ['time', 'latitude', 'longitude', 'elevation', 'speed', 'speed3d', 'fix', 'dop']
+WITH_GPS9 = {'hero11', 'hero13'}
+
+
+def gps_type(sample):
+    return 'GPS9' if sample in WITH_GPS9 else 'GPS5'
+
+
+def columns(gps):
+    return ['STMP', 'datetime'] + [f'{gps}_{c}' for c in COLUMNS]
 
 
 @pytest.fixture
@@ -98,8 +107,14 @@ def test_skip_bad_fix(badfix_bin):
 
 
 def test_skip_high_dop(samples_dir):
-    track = minigte.read_gps(samples_dir / 'hero11.bin', binary=True, skip_high_dop=True, dop_limit=300)
+    track = minigte.read_gps(samples_dir / 'hero11.bin', binary=True, skip_high_dop=True, dop_limit=3)
     assert track.stats['baddopskip'] == track.stats['baddop'] > 0
+
+
+@pytest.mark.parametrize("read", [minigte.read_gps, minigte.read_dataframe])
+def test_dop_limit_times_100_is_rejected(samples_dir, read):
+    with pytest.raises(ValueError, match='real DOP such as 5'):
+        read(samples_dir / 'hero11.bin', binary=True, skip_high_dop=True, dop_limit=500)
 
 
 def test_api_is_silent_but_logs(samples_dir, capfd, caplog):
@@ -156,20 +171,24 @@ def test_dataframe_matches_csv(samples_dir, sample):
     df = minigte.read_dataframe(samples_dir / f'{sample}.bin', binary=True)
     expected = pd.read_csv(samples_dir / f'{sample}.csv', parse_dates=['time'], keep_default_na=False)
 
-    assert list(df.columns) == COLUMNS
-    assert str(df['time'].dt.tz) == 'UTC'
-    assert df['source'].tolist() == expected['name'].tolist()
+    gps = gps_type(sample)
+    assert list(df.columns) == columns(gps)
+    assert str(df[f'{gps}_time'].dt.tz) == 'UTC'
+    assert set(expected['name']) == {gps}
+    assert minigte.read_gps(samples_dir / f'{sample}.bin', binary=True).source == gps
     for column in ('time', 'latitude', 'longitude', 'elevation', 'speed'):
-        assert df[column].tolist() == expected[column].tolist(), column
+        assert df[f'{gps}_{column}'].tolist() == expected[column].tolist(), column
 
 
 def test_read_dataframe_has_the_options_of_read_gps():
-    assert inspect.signature(minigte.read_dataframe) == inspect.signature(minigte.read_gps)
+    options = dict(inspect.signature(minigte.read_dataframe).parameters)
+    del options['tags']
+    assert options == dict(inspect.signature(minigte.read_gps).parameters)
 
 
 @pytest.mark.parametrize("options", [
     {'skip_bad_fix': True},
-    {'skip_high_dop': True, 'dop_limit': 300},
+    {'skip_high_dop': True, 'dop_limit': 3},
     {'time_shift': -5},
 ])
 def test_read_dataframe_passes_the_options_on(samples_dir, options):
@@ -179,26 +198,65 @@ def test_read_dataframe_passes_the_options_on(samples_dir, options):
     assert not df.equals(minigte.read_dataframe(path, binary=True))
 
 
-@pytest.mark.parametrize("sample, speed3d, fix, dop", [('hero07', 0.14, 3, 154), ('hero11', 1.46, 3, 396)])
+@pytest.mark.parametrize("sample, speed3d, fix, dop", [('hero07', 0.14, 3, 1.54), ('hero11', 1.46, 3, 3.96)])
 def test_dataframe_quality_columns(samples_dir, sample, speed3d, fix, dop):
     first = minigte.read_dataframe(samples_dir / f'{sample}.bin', binary=True).iloc[0]
-    assert (first['speed3d'], first['fix'], first['dop']) == (speed3d, fix, dop)
+    gps = gps_type(sample)
+    assert (first[f'{gps}_speed3d'], first[f'{gps}_fix'], first[f'{gps}_dop']) == (speed3d, fix, dop)
 
 
 @pytest.mark.parametrize("sample", ['hero06+ble', 'hero07', 'hero11', 'hero13'])
 def test_filtering_the_dataframe_equals_skip_options(samples_dir, sample):
     path = samples_dir / f'{sample}.bin'
     df = minigte.read_dataframe(path, binary=True)
-    filtered = df[(df['fix'] != 0) & (df['dop'] <= 300)]
-    skipped = minigte.read_dataframe(path, binary=True, skip_bad_fix=True, skip_high_dop=True, dop_limit=300)
+    gps = gps_type(sample)
+    filtered = df[(df[f'{gps}_fix'] != 0) & (df[f'{gps}_dop'] <= 3)]
+    skipped = minigte.read_dataframe(path, binary=True, skip_bad_fix=True, skip_high_dop=True, dop_limit=3)
     # skipping also changes the times of the GPS5 points that follow a skipped one
-    columns = [c for c in COLUMNS if c != 'time']
-    assert filtered[columns].reset_index(drop=True).equals(skipped[columns])
+    unchanged = [c for c in columns(gps) if c != f'{gps}_time']
+    assert filtered[unchanged].reset_index(drop=True).equals(skipped[unchanged])
+
+
+@pytest.mark.parametrize("sample", ['hero11', 'hero13', 'Mission1Pro_stationarylapse', 'Mission1Pro_motionlapse'])
+def test_time_stamps_are_those_of_the_tags_table(samples_dir, sample):
+    path = samples_dir / f'{sample}.bin'
+    df = minigte.read_dataframe(path, binary=True)
+    assert df[['STMP', 'datetime']].notna().all(axis=None)
+    pd.testing.assert_frame_equal(df, minigte.read_dataframe(path, binary=True, tags=['GPS9'])[df.columns])
+
+
+def test_older_cameras_have_empty_time_stamps(samples_dir):
+    df = minigte.read_dataframe(samples_dir / 'hero07.bin', binary=True)
+    assert df[['STMP', 'datetime']].isna().all(axis=None)
+    assert df['GPS5_time'].notna().all()
+
+
+def test_time_shift_moves_datetime_but_not_stmp(samples_dir):
+    path = samples_dir / 'hero11.bin'
+    df, shifted = (minigte.read_dataframe(path, binary=True, time_shift=s) for s in (0, -5))
+    for column in ('datetime', 'GPS9_time'):
+        assert ((shifted[column] - df[column]).dt.total_seconds() == -5).all()
+    assert shifted['STMP'].equals(df['STMP'])
+
+
+def test_damaged_telemetry_still_gives_the_points(samples_dir, monkeypatch, caplog):
+    def damaged(*args):
+        raise minigte.InvalidTelemetryError('Damaged')
+    monkeypatch.setattr('minigte._api.gps_time_stamps', damaged)
+    df = minigte.read_dataframe(samples_dir / 'hero11.bin', binary=True)
+    assert len(df) == 679 and df[['STMP', 'datetime']].isna().all(axis=None)
+    assert 'no time stamps' in caplog.text
 
 
 def test_dataframe_without_points_keeps_columns_and_types(samples_dir, badfix_bin):
     empty = minigte.read_dataframe(badfix_bin, binary=True, skip_bad_fix=True)
     full = minigte.read_dataframe(badfix_bin, binary=True)
     assert len(empty) == 0 and len(full) == 1
+    assert list(empty.columns) == list(full.columns) == columns('GPS5')
     assert [t.kind for t in empty.dtypes] == [t.kind for t in full.dtypes]
-    assert str(empty['time'].dt.tz) == 'UTC'
+    assert str(empty['GPS5_time'].dt.tz) == 'UTC'
+
+
+def test_columns_without_points_are_those_of_gps9_if_recorded(samples_dir):
+    df = minigte.read_dataframe(samples_dir / 'hero11.bin', binary=True, skip_high_dop=True, dop_limit=0)
+    assert (list(df.columns), len(df)) == (columns('GPS9'), 0)

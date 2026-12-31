@@ -101,7 +101,7 @@ def test_high_dop_points_are_dropped_with_skip_dop():
 
 
 def test_dop_limit_is_configurable():
-    _, _, _, stats = build(gps5_stream(GPS5_A, gpsp=600), dopLimit=500)
+    _, _, _, stats = build(gps5_stream(GPS5_A, gpsp=600), dopLimit=5)
     assert stats['baddop'] == 1
 
 
@@ -127,7 +127,7 @@ def test_gps9_points_use_their_own_timestamp():
     p = points[0]
     assert (p.latitude, p.longitude, p.elevation, p.speed) == pytest.approx((40.4, -3.7, 650.0, 5.0))
     assert p.name == 'GPS9'
-    assert (p.speed3d, p.fix, p.dop) == (6.0, 3, 150)
+    assert (p.speed3d, p.fix, p.dop) == (6.0, 3, 1.5)
     assert p.time == expected_time
     assert start_time == expected_time
     assert stats['ok'] == 1
@@ -137,6 +137,13 @@ def test_gps9_fix_and_dop_come_from_each_sample():
     points, _, _, stats = build(gps9_stream(gps9(fix=0), gps9(dop=2500)), skip=True, skipDop=True)
     assert points == []
     assert (stats['badfixskip'], stats['baddopskip']) == (1, 1)
+
+
+def test_gps9_is_scaled_by_the_scal_of_the_file():
+    records = gps9_stream(gps9(dop=150))
+    records[1] = rec('SCAL', (10000000, 10000000, 2000, 1000, 100, 1, 1000, 10, 1))
+    points, _, _, _ = build(records)
+    assert (points[0].elevation, points[0].dop) == (325.0, 15.0)
 
 
 def test_gps9_empty_sample():
@@ -162,7 +169,7 @@ def test_gpsf_change_is_reported(caplog):
 def test_gpsp_change_is_reported(caplog):
     caplog.set_level(logging.INFO, logger='minigte')
     build(gps5_stream(GPS5_A, gpsp=150))
-    assert 'GPSP change to 150 [Excellent]' in caplog.text
+    assert 'DOP change to 1.5 [Excellent]' in caplog.text
 
 
 def test_unexpected_gpsf_value_does_not_crash(caplog):
@@ -176,11 +183,11 @@ def test_unexpected_gpsf_value_does_not_crash(caplog):
 
 def test_print_stats(capsys):
     stats = {'ok': 3, 'badfix': 2, 'badfixskip': 1, 'empty': 1, 'baddop': 0, 'baddopskip': 0}
-    cli.print_stats(stats, 'Hero7 Black', dopLimit=500, timeShift=5)
+    cli.print_stats(stats, 'Hero7 Black', dopLimit=2.5, timeShift=5)
     out = capsys.readouterr().out
     assert 'Device: Hero7 Black' in out
     assert '- Ok:                  3' in out
-    assert 'GPSP> 500 (bad)' in out
+    assert 'DOP>  2.5 (bad)' in out
     assert 'Total points:          7' in out
     assert 'Timestamp shifted: +5s' in out
 
