@@ -42,6 +42,7 @@ minigte = "minigte._cli:main"
 [dependency-groups]
 dev = [
   "pytest>=9.0.3",
+  "lxml>=5.3",
 ]
 
 [tool.hatch.version]
