@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <kml xmlns="http://www.opengis.net/kml/2.2"> <Document>
-    <name>Demo</name>
-    <description>Description Demo</description>
+    <name>MISSION 1 PRO, 2026-08-16 12:19 UTC</name>
+    <description>583 GPS points, 2026-08-16 12:19:48 to 12:24:38 UTC. Created with minigte.</description>
     <Style id="yellowLineGreenPoly">
         <LineStyle>
             <color>FF1400BE</color>
@@ -12,8 +12,8 @@
         </PolyStyle>
     </Style>
     <Placemark>
-        <name>Track Title</name>
-        <description>Track Description</description>
+        <name>GPS track</name>
+        <description>Recorded with MISSION 1 PRO (GPS9)</description>
         <styleUrl>#yellowLineGreenPoly</styleUrl>
         <LineString>
             <extrude>1</extrude>

@@ -10,8 +10,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 import logging
 
-from ._clock import fit_clock, to_datetime
-from ._gpmftree import INTERNAL, LIST_DATA, read_blocks
+from ._clock import GPS5_INTERVAL, fit_clock, to_datetime
+from ._gpmftree import INTERNAL, LIST_DATA, decode_blocks, read_blocks
 
 logger = logging.getLogger("minigte")
 
@@ -91,7 +91,7 @@ def _gps9_values(block):
 
 
 def _gps5_values(block):
-    """Time, fix and DOP (x100) are recorded once per block; the samples follow at 18 Hz."""
+    """Time, fix and DOP (x100) are recorded once per block; the samples follow every 55 ms."""
     def extra(fourcc):
         rows = block.extras.get(fourcc)
         return rows[0][0] if rows else None
@@ -103,7 +103,7 @@ def _gps5_values(block):
     dop = extra('GPSP')
     if dop is not None:
         dop /= 100  # the file has no SCAL for GPSP
-    return [dict(zip(GPS_COLUMNS, (start + timedelta(seconds=i / 18.0) if start else None,
+    return [dict(zip(GPS_COLUMNS, (start + timedelta(seconds=i * GPS5_INTERVAL) if start else None,
                                    *s, extra('GPSF'), dop))) for i, s in enumerate(block.samples)]
 
 
@@ -199,12 +199,12 @@ def _gps_clock(streams):
     return None
 
 
-def gps_time_stamps(data, fourcc):
+def gps_time_stamps(nodes, fourcc):
     """
-    Return the time stamps in seconds of all samples of GPS5 or GPS9 (fourcc), in file
-    order and None if unknown, and the clock to convert them with to_datetime().
+    Return the time stamps in seconds of all samples of GPS5 or GPS9 (fourcc) in parsed
+    GPMF data, in file order and None if unknown, and the clock to convert them with to_datetime().
     """
-    blocks = read_blocks(data, {'GPS9', 'GPS5'})
+    blocks = decode_blocks(nodes, {'GPS9', 'GPS5'})
     streams = defaultdict(list)
     for block in blocks:
         streams[block.device_id, block.fourcc].append(block)

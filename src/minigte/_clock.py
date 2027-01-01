@@ -13,6 +13,9 @@ import logging
 
 logger = logging.getLogger("minigte")
 
+# Time between two GPS5 samples in s. Often given as 18 Hz, but the cameras record 18.18 Hz.
+GPS5_INTERVAL = 0.055
+
 MAX_DOP = 5          # points with a higher dilution of precision are not used
 MIN_POINTS = 5       # fewer points may be nothing but the unreliable first and last ones
 MIN_DURATION = 120   # s; in shorter recordings, the drift is smaller than the jitter

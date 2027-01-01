@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <kml xmlns="http://www.opengis.net/kml/2.2"> <Document>
-    <name>Demo</name>
-    <description>Description Demo</description>
+    <name>HERO13 Black, 2025-02-09 11:14 UTC</name>
+    <description>407 GPS points, 2025-02-09 11:14:12 to 11:17:35 UTC. Created with minigte.</description>
     <Style id="yellowLineGreenPoly">
         <LineStyle>
             <color>FF1400BE</color>
@@ -12,8 +12,8 @@
         </PolyStyle>
     </Style>
     <Placemark>
-        <name>Track Title</name>
-        <description>Track Description</description>
+        <name>GPS track</name>
+        <description>Recorded with HERO13 Black (GPS9)</description>
         <styleUrl>#yellowLineGreenPoly</styleUrl>
         <LineString>
             <extrude>1</extrude>

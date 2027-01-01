@@ -21,12 +21,11 @@
 #   https://github.com/stilldavid/gopro-utils/blob/master/telemetry/reader.go
 
 
-import array
 import logging
 import os
 
-from ._klvdata import KLVData
 from . import _fourCC as fourCC
+from ._gpmftree import decode
 from . import _mp4 as mp4
 from ._errors import NoTelemetryError
 
@@ -74,39 +73,27 @@ class GpmfFileReader:
         return metadata_raw
 
 
-def parseStream(data_raw):
+def log_records(nodes):
     """
-    main code that reads the points
+    Log the contents of all records of parsed GPMF data (gpmftree.parse) at level TRACE,
+    and report unknown labels in a single warning.
     """
-    data = array.array('b')
-    data.frombytes(data_raw)
-
-    offset = 0
-    klvlist = []
+    trace = logger.isEnabledFor(TRACE)
     unknown_labels = set()
 
-    while offset < len(data):
+    def walk(nodes):
+        for node in nodes:
+            # Some cameras write labels that are no text.
+            label = node.fourcc if node.fourcc.isascii() else "ERRU"
+            if not fourCC.is_known(label):
+                unknown_labels.add(label)
+            if trace:
+                # ASCII only, because not every console can print the units
+                logger.log(TRACE, "fourCC=%s type=%s size=%d repeat=%s data={%a} raw=[%s]", label, node.type or 'null',
+                           node.size, node.repeat, decode(node) if node.type else None, node.raw.hex(' '))
+            walk(node.children)
 
-        klv = KLVData(data,offset)
-        if not fourCC.is_known(klv.fourCC):
-            unknown_labels.add(klv.fourCC)
-        if not klv.skip():
-            klvlist.append(klv)
-            logger.log(TRACE, "%s", klv)
-        else:
-            if klv:
-                logger.info("Warning, skipping klv %s", klv)
-            else:
-                # unknown label
-                pass
-
-        offset += 8
-        if klv.type != 0:
-            offset += klv.padded_length
-            #print(">offset:%d length:%d padded:%d" % (offset, length, padded_length))
-
+    walk(nodes)
     if unknown_labels:
         logger.warning("Warning: unknown telemetry labels ignored: %s (please report them at %s)",
                        ', '.join(sorted(unknown_labels)), ISSUE_URL)
-
-    return(klvlist)

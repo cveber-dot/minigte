@@ -169,15 +169,15 @@ def test_text_output(tmp_path, samples_dir, ext):
 @pytest.mark.parametrize("sample", SAMPLES)
 def test_dataframe_matches_csv(samples_dir, sample):
     df = minigte.read_dataframe(samples_dir / f'{sample}.bin', binary=True)
-    expected = pd.read_csv(samples_dir / f'{sample}.csv', parse_dates=['time'], keep_default_na=False)
-
     gps = gps_type(sample)
+    expected = pd.read_csv(samples_dir / f'{sample}.csv', parse_dates=[f'{gps}_time'])
+
     assert list(df.columns) == columns(gps)
     assert str(df[f'{gps}_time'].dt.tz) == 'UTC'
-    assert set(expected['name']) == {gps}
+    assert list(expected.columns) == columns(gps)[2:]
     assert minigte.read_gps(samples_dir / f'{sample}.bin', binary=True).source == gps
-    for column in ('time', 'latitude', 'longitude', 'elevation', 'speed'):
-        assert df[f'{gps}_{column}'].tolist() == expected[column].tolist(), column
+    for column in expected.columns:
+        assert df[column].tolist() == expected[column].tolist(), column
 
 
 def test_read_dataframe_has_the_options_of_read_gps():
@@ -212,9 +212,8 @@ def test_filtering_the_dataframe_equals_skip_options(samples_dir, sample):
     gps = gps_type(sample)
     filtered = df[(df[f'{gps}_fix'] != 0) & (df[f'{gps}_dop'] <= 3)]
     skipped = minigte.read_dataframe(path, binary=True, skip_bad_fix=True, skip_high_dop=True, dop_limit=3)
-    # skipping also changes the times of the GPS5 points that follow a skipped one
-    unchanged = [c for c in columns(gps) if c != f'{gps}_time']
-    assert filtered[unchanged].reset_index(drop=True).equals(skipped[unchanged])
+    # pandas gives the time column of an empty table another resolution
+    pd.testing.assert_frame_equal(filtered.reset_index(drop=True), skipped, check_dtype=False, check_exact=True)
 
 
 @pytest.mark.parametrize("sample", ['hero11', 'hero13', 'Mission1Pro_stationarylapse', 'Mission1Pro_motionlapse'])
@@ -239,13 +238,23 @@ def test_time_shift_moves_datetime_but_not_stmp(samples_dir):
     assert shifted['STMP'].equals(df['STMP'])
 
 
-def test_damaged_telemetry_still_gives_the_points(samples_dir, monkeypatch, caplog):
-    def damaged(*args):
-        raise minigte.InvalidTelemetryError('Damaged')
-    monkeypatch.setattr('minigte._api.gps_time_stamps', damaged)
-    df = minigte.read_dataframe(samples_dir / 'hero11.bin', binary=True)
-    assert len(df) == 679 and df[['STMP', 'datetime']].isna().all(axis=None)
-    assert 'no time stamps' in caplog.text
+def test_truncated_telemetry_still_gives_the_points_before(tmp_path, samples_dir, caplog):
+    raw = (samples_dir / 'hero11.bin').read_bytes()
+    path = tmp_path / 'truncated.bin'
+    path.write_bytes(raw[:raw.rindex(b'GPS9') + 20])
+    df = minigte.read_dataframe(path, binary=True)
+    full = minigte.read_dataframe(samples_dir / 'hero11.bin', binary=True)
+    assert len(df) == len(full) - 1
+    unfitted = [c for c in df.columns if c != 'datetime']  # the clock is fitted to one point less
+    assert df[unfitted].equals(full[unfitted][:-1])
+    assert df['datetime'].notna().all()
+    assert 'Only the readable part is used' in caplog.text
+
+
+def test_track_keeps_only_the_gps_data(samples_dir):
+    track = minigte.read_gps(samples_dir / 'hero11.bin', binary=True)
+    streams = {s.children[-1].fourcc for d in track._nodes for s in d.children if s.fourcc == 'STRM'}
+    assert streams == {'GPS5', 'GPS9'}
 
 
 def test_dataframe_without_points_keeps_columns_and_types(samples_dir, badfix_bin):

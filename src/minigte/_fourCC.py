@@ -1,5 +1,5 @@
 #
-# 17/02/2019 
+# 17/02/2019
 # Juan M. Casillas <juanm.casillas@gmail.com>
 # https://github.com/juanmcasillas/gopro2gpx.git
 #
@@ -7,389 +7,139 @@
 #
 # Modified 2026 by Christophe Veber for minigte
 # (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
-#   - Manage() no longer prints a warning per unknown label (with a link to
-#     the gopro2gpx issue tracker); gpmf.parseStream() reports them once,
-#     pointing to the minigte issue tracker
+#   - the label classes are gone: the records are decoded by _gpmftree.py, this
+#     module only has the known labels and the texts for GPS fix and precision
 #   - is_known() added
-#   - Karma drone support removed: its labels are known, but not decoded
+#   - Karma drone support removed: its labels are known, but not used
 #
 
-
-import struct
-from datetime import datetime
 import collections
-import copy
 
-maptype = { 'c': 'c',
-			'L': 'L',
-			's': 'h',
-			'S': 'H',
-			'f': 'f',
-			'U': 'c',
-			'l': 'l',
-			'B': 'B',
-			'f': 'f',
-			'J': 'Q'
-	}
-
-  
-def map_type(type):
-	ctype = chr(type)
-	if ctype in maptype.keys():
-		return maptype[ctype]
-	return(ctype)
-
-
-XYZData = collections.namedtuple('XYZData',"y x z")	
-UNITData = collections.namedtuple("UNITData","lat lon alt speed speed3d")
-GPSData = collections.namedtuple("GPSData","lat lon alt speed speed3d")
+GPSData = collections.namedtuple("GPSData", "lat lon alt speed speed3d")
 GPS9Data = collections.namedtuple("GPS9Data", "lat lon alt speed speed3d days_since_2000 secs_since_midnight dop fix")
 
-class LabelBase:
-	def __init__(self):
-		pass
-
-	def Build(self, klvdata):
-		if not klvdata.rawdata:
-			return None
-		stype = map_type(klvdata.type)
-		s = struct.Struct('>' + stype)
-		data, = s.unpack_from(klvdata.rawdata)
-		return(data)
-
-class LabelEmpty(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-	
-	def Build(self, klvdata):
-		if not klvdata.rawdata:
-			return None
-		return klvdata.rawdata[0:10]
-
-class Label_TypecString(LabelBase):
-	"c 1 X"
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		return(klvdata.rawdata.decode('utf-8', errors='replace').strip('\0'))
-
-class Label_TypeUTimeStamp(LabelBase):
-	"c 1 X"
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		s = klvdata.rawdata.decode('utf-8', errors='replace')
-		# 'yymmddhhmmss.ffffff'
-		fmt = '%y%m%d%H%M%S.%f'
-		return datetime.strptime(s, fmt)
-
-class LabelDVID(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-	
-class LabelTSMP(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-class LabelDVNM(Label_TypecString):
-	def __init__(self):
-		Label_TypecString.__init__(self)
-
-class LabelSTNM(Label_TypecString):
-	def __init__(self):
-		Label_TypecString.__init__(self)
-
-class LabelSIUN(Label_TypecString):
-	def __init__(self):
-		Label_TypecString.__init__(self)
-
-class LabelSCAL(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-	
-	def Build(self, klvdata):
-		"""
-		SCAL s 2 1 (when scaling a single item)
-		SCAL l 4 5 (when scaling more values)
-		"""
-		if klvdata.repeat == 1:
-			return LabelBase.Build(self,klvdata)
-		
-		# if more than 1 item in repeat, return a list (GPS data)
-		stype = map_type(klvdata.type)
-		fmt = '>' + stype * klvdata.repeat
-		s = struct.Struct(fmt)
-		data = s.unpack_from(klvdata.rawdata)
-		return(data)
-
-class LabelXYZData(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		if klvdata.size != 6 and klvdata.size != 12:
-			raise Exception("Invalid length for ACCL packet")
-		
-		# we need to process the SCAL value to measure properly the DATA
-		stype = map_type(klvdata.type)
-		s = struct.Struct('>' + stype*3)
-		data = XYZData._make(s.unpack_from(klvdata.rawdata))
-		return(data)
-
-class LabelACCL(LabelXYZData):
-	"""
-	3-axis accelerometer 200Hz, m/s2
-	Data order -Y,X,Z
-	"""
-
-	def __init__(self):
-		LabelXYZData.__init__(self)
-
-class LabelGYRO(LabelXYZData):
-	"""
-	3-axis gyroscope 3200Hz, rad/s
-	Data order -Y,X,Z
-	"""
-
-	def __init__(self):
-		LabelXYZData.__init__(self)
-
-class LabelGPSF(LabelBase):
-	"""
-	GPS Fix 1 Hz 
-	Within the GPS stream: 0 - no lock, 2 or 3 - 2D or 3D Lock
-	"""
-	xlate = { 0: 'no lock (invalid GPS info)',
-			  2: 'lock 2D (ok)',
-			  3: 'lock 3D (ok)'
-	}
-
-	def __init__(self):
-		LabelBase.__init__(self)
-
-class LabelGPSU(Label_TypeUTimeStamp):
-	"""
-	UTC time and data from GPS, 1Hz n/a
-	"""
-	def __init__(self):
-		Label_TypeUTimeStamp.__init__(self)
-
-	
-class LabelGPSP(LabelBase):
-	"""
-	GPS Precision - Dilution of Precision (DOP x100), 1Hz
-	Within the GPS stream, under 500 is good
-	"""
-	limits = {
-		100: "Ideal",
-		200: "Excellent",
-		500: "Good",
-		1000: "Moderate",
-		2000: "Fair",
-		9999: "Poor"
-	}
-
-	def xlate(gpsp: int) -> str:
-		for l in LabelGPSP.limits.keys():
-			if gpsp <= l:
-				return LabelGPSP.limits[l]
-		return LabelGPSP.limits[9999]
-
-
-	def __init__(self):
-		LabelBase.__init__(self)
-
-
-class LabelUNIT(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		# 5 fields of length 3	
-		stype = map_type(klvdata.type)
-		fmt = '>' + ( (str(klvdata.size) + 's') * klvdata.repeat )
-		s = struct.Struct(fmt)
-		data_tuple = s.unpack_from(klvdata.rawdata)
-		
-		if len(data_tuple) == 5:
-			data = UNITData._make( map(lambda x: x.decode('utf-8').strip('\0'), data_tuple) )			
-		else:
-			data = None
-		return(data)
-
-class LabelGPS5(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		# we need to check the REPEAT command.
-		
-		# 5 fields of length 4 (l) x repeat
-
-		if not klvdata.rawdata:
-			# empty point
-			data = [ GPSData(0,0,0,0,0) ]
-		else:
-			data = []
-			for r in range(klvdata.repeat):
-				stype = map_type(klvdata.type)
-				s = struct.Struct('>' + stype * 5 )
-				data_item = GPSData._make( s.unpack_from(klvdata.rawdata[r*4*5:(r+1)*4*5]) )
-				data.append(data_item)
-		return(data)
-
-class LabelGPS9(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-	def Build(self, klvdata):
-		if not klvdata.rawdata:
-			# empty point
-			data = [ GPS9Data(0,0,0,0,0,0,0,0,0) ]
-		else:
-			data = []
-			for r in range(klvdata.repeat):
-				gps9_type = 'lllllllSS'
-				stype = "".join( [map_type(ord(x)) for x in gps9_type ])
-
-				s = struct.Struct('>' + stype )
-				data_item = GPS9Data._make(s.unpack_from(klvdata.rawdata[r * (4 * 7 + 2 * 2):(r + 1) * (4 * 7 + 2 * 2)]))
-				data.append(data_item)
-		return(data)
-
-class LabelTMPC(LabelBase):
-	def __init__(self):
-		LabelBase.__init__(self)
-
-skip_labels = [ 
-	#"TIMO", "YAVG", "ISOE", "FACE", "SHUT", "WBAL", "WRGB", "UNIF", "FCNM", 
-	#"FWVS", "KBAT", "ATTD",	"GLPI",	"VFRH",	"BPOS",	"ATTR",	"SIMU",	"ESCS",	"SCPR",	"LNED",	"CYTS",	"CSEN" 
-]
-
-labels = {
-		"ACCL" : LabelACCL,
-		"DEVC" : LabelEmpty,
-		"DVID" : LabelDVID,
-		"DVNM" : LabelDVNM,
-		"EMPT" : LabelEmpty,
-		"GPRO" : LabelEmpty,
-		"GPS5" : LabelGPS5,
-		"GPSF" : LabelGPSF,
-		"GPSP" : LabelGPSP,
-		"GPSU" : LabelGPSU,
-		"GYRO" : LabelGYRO,
-		"HD5." : LabelEmpty,
-		"SCAL" : LabelSCAL,
-		"SIUN" : LabelSIUN,
-		"STRM" : LabelEmpty,
-		"TMPC" : LabelTMPC,
-		"TSMP" : LabelTSMP,
-		"UNIT" : LabelUNIT,
-		"TICK" : LabelEmpty,
-		"STNM" : LabelSTNM,
-		"ISOG" : LabelEmpty,
-		"SHUT" : LabelEmpty,
-		"TYPE" : LabelEmpty,
-		"FACE" : LabelEmpty,
-		"FCNM" : LabelEmpty,
-		"ISOE" : LabelEmpty,
-		"WBAL" : LabelEmpty,
-		"WRGB" : LabelEmpty,
-		"MAGN" : LabelEmpty,
-		"STMP" : LabelEmpty,
-		"STPS" : LabelEmpty,
-		"SROT" : LabelEmpty,
-		"TIMO" : LabelEmpty,
-		"UNIF" : LabelEmpty,
-		"MTRX" : LabelEmpty,
-		"ORIN" : Label_TypecString,
-		"ALLD" : LabelEmpty,
-		"ORIO" : Label_TypecString,
-  
-		#gopro8 fix
-        "GPSA" : LabelEmpty, ## Unknown GPS data        ## New for Hero8?
-        "IORI" : LabelEmpty, ## Image Orientation       ## New for Hero8?        
-        "CORI" : LabelEmpty, ## Camera Orientation      ## New for Hero8?        
-        "GRAV" : LabelEmpty, ## Gravity Vector          ## New for Hero8?            
-        "WNDM" : LabelEmpty, ## Window Processing       ## New for Hero8?         
-        "MWET" : LabelEmpty, ## Microphone Wet          ## New for Hero8?   
-        "AALP" : LabelEmpty, ## AGC Audio Level         ## New for Hero8?		
-
-        # not defined in document
-        "YAVG" : LabelEmpty,
-		"SCEN" : LabelEmpty,
-		"HUES" : LabelEmpty,
-		"UNIF" : LabelEmpty,
-		"SROT" : LabelEmpty, ## not documented Sensor Readout Time
-		"MFGI" : LabelEmpty, ## hero6+ble
-		"acc1" : LabelEmpty, ## hero6+ble
-		"FWVS" : LabelEmpty, ## Karma Drone
-		"KBAT" : LabelEmpty, ## Karma Drone
-		"GPRI" : LabelEmpty, ## Karma Drone (GPS raw, not supported)
-		"ATTD" : LabelEmpty, ## Karma Drone
-		"GLPI" : LabelEmpty, ## Karma Drone
-		"VFRH" : LabelEmpty, ## Karma Drone
-		"SYST" : LabelEmpty, ## Karma Drone
-		"BPOS" : LabelEmpty, ## Karma Drone
-		"ATTR" : LabelEmpty, ## Karma Drone
-		"SIMU" : LabelEmpty, ## Karma Drone
-		"ESCS" : LabelEmpty, ## Karma Drone
-		"SCPR" : LabelEmpty, ## Karma Drone
-		"LNED" : LabelEmpty, ## Karma Drone
-		"CYTS" : LabelEmpty, ## Karma Drone
-		"CSEN" : LabelEmpty ## Karma Drone
-
-		,
-		# misc keys
-		"SCEN" : LabelEmpty,
-		"HUES" : LabelEmpty,
-		"FACE" : LabelEmpty,
-		"MTRX" : LabelEmpty,
-		"ORIN" : LabelEmpty,
-		"ORIO" : LabelEmpty,
-
-		# hero 9 fix
-		"MSKP" : LabelEmpty,
-		"LRVO" : LabelEmpty,
-		"LRVS" : LabelEmpty,
-		"LSKP" : LabelEmpty,
-		"VPTS" : LabelEmpty,
-		"FSKP" : LabelEmpty,
-
-		# gopro MAX  fix
-		"CORI": LabelEmpty,  # Camera ORIentation
-		"IORI": LabelEmpty,  # Image ORIentation
-		"GRAV": LabelEmpty,  # GRAvity Vector
-		"DISP": LabelEmpty,  # Disparity track (360 modes)
-
-		# gopro 11
-		"GPS9": LabelGPS9,
-		
-        # gopro 13
-		"CSCM": LabelEmpty,
-		"PRJT": LabelEmpty,
-		"LOGS": LabelEmpty,
-		"GPS ": LabelEmpty,
-		
-        # unicode error (b'\xd8R\x11\x05') on gopro13
-		"ERRU": LabelEmpty,
-		
+# GPS fix (GPSF): 0 - no lock, 2 or 3 - 2D or 3D lock
+FIX_TEXTS = {
+    0: 'no lock (invalid GPS info)',
+    2: 'lock 2D (ok)',
+    3: 'lock 3D (ok)',
 }
 
+# GPS precision (GPSP), the dilution of precision (DOP) x100: upper limit and rating
+PRECISION_TEXTS = {
+    100: "Ideal",
+    200: "Excellent",
+    500: "Good",
+    1000: "Moderate",
+    2000: "Fair",
+}
+
+
+def precision_text(gpsp):
+    """Return the rating of a DOP x100."""
+    for limit, text in PRECISION_TEXTS.items():
+        if gpsp <= limit:
+            return text
+    return "Poor"
+
+
+# Labels that are not in this list are reported to the user.
+KNOWN_LABELS = {
+    "ACCL",
+    "DEVC",
+    "DVID",
+    "DVNM",
+    "EMPT",
+    "GPRO",
+    "GPS5",
+    "GPSF",
+    "GPSP",
+    "GPSU",
+    "GYRO",
+    "HD5.",
+    "SCAL",
+    "SIUN",
+    "STRM",
+    "TMPC",
+    "TSMP",
+    "UNIT",
+    "TICK",
+    "STNM",
+    "ISOG",
+    "SHUT",
+    "TYPE",
+    "FACE",
+    "FCNM",
+    "ISOE",
+    "WBAL",
+    "WRGB",
+    "MAGN",
+    "STMP",
+    "STPS",
+    "SROT",
+    "TIMO",
+    "UNIF",
+    "MTRX",
+    "ORIN",
+    "ALLD",
+    "ORIO",
+
+    # gopro8 fix
+    "GPSA",  # Unknown GPS data (new for Hero8?)
+    "IORI",  # Image Orientation (new for Hero8?)
+    "CORI",  # Camera Orientation (new for Hero8?)
+    "GRAV",  # Gravity Vector (new for Hero8?)
+    "WNDM",  # Window Processing (new for Hero8?)
+    "MWET",  # Microphone Wet (new for Hero8?)
+    "AALP",  # AGC Audio Level (new for Hero8?)
+
+    # not defined in document
+    "YAVG",
+    "SCEN",
+    "HUES",
+    "MFGI",  # hero6+ble
+    "acc1",  # hero6+ble
+    "FWVS",  # Karma Drone
+    "KBAT",  # Karma Drone
+    "GPRI",  # Karma Drone (GPS raw, not supported)
+    "ATTD",  # Karma Drone
+    "GLPI",  # Karma Drone
+    "VFRH",  # Karma Drone
+    "SYST",  # Karma Drone
+    "BPOS",  # Karma Drone
+    "ATTR",  # Karma Drone
+    "SIMU",  # Karma Drone
+    "ESCS",  # Karma Drone
+    "SCPR",  # Karma Drone
+    "LNED",  # Karma Drone
+    "CYTS",  # Karma Drone
+    "CSEN",  # Karma Drone
+
+    # hero 9 fix
+    "MSKP",
+    "LRVO",
+    "LRVS",
+    "LSKP",
+    "VPTS",
+    "FSKP",
+
+    # gopro MAX  fix
+    "DISP",  # Disparity track (360 modes)
+
+    # gopro 11
+    "GPS9",
+
+    # gopro 13
+    "CSCM",
+    "PRJT",
+    "LOGS",
+    "GPS ",
+
+    # unicode error (b'\xd8R\x11\x05') on gopro13
+    "ERRU",
+}
+
+
 def is_known(label):
-	"""True if the fourCC label is in the label table."""
-	return label in labels
-
-
-def Manage(klvdata):
-	"""Decode the data of a KLV record; returns False for unknown labels.
-
-	Unknown labels are not reported here: gpmf.parseStream() collects them
-	and prints a single warning per stream.
-	"""
-	if is_known(klvdata.fourCC):
-		return labels[klvdata.fourCC]().Build(klvdata)
-	return False
-
+    """True if the fourCC label is in the list of known labels."""
+    return label in KNOWN_LABELS

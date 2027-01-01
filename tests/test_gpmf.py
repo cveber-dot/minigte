@@ -1,69 +1,38 @@
 """Unit tests for GPMF stream parsing and telemetry reading (minigte.gpmf)."""
 
-from datetime import datetime
 import logging
-import struct
 
 import pytest
 
 from minigte import _gpmf as gpmf
+from minigte._gpmftree import parse
 
 
-# --- parseStream ------------------------------------------------------------
+# --- log_records ------------------------------------------------------------
 
-def test_parse_empty_stream():
-    assert gpmf.parseStream(b'') == []
-
-
-def test_parse_flat_records(klv):
-    data = klv('DVNM', 'c', 1, 5, b'Hero7') + klv('TSMP', 'L', 4, 1, struct.pack('>L', 7))
-    records = gpmf.parseStream(data)
-    assert [(r.fourCC, r.data) for r in records] == [('DVNM', 'Hero7'), ('TSMP', 7)]
-
-
-def test_parse_walks_into_containers(klv, container):
-    data = container('DEVC',
-                     klv('DVNM', 'c', 1, 5, b'Hero7'),
-                     container('STRM',
-                               klv('GPSF', 'L', 4, 1, struct.pack('>L', 3)),
-                               klv('GPSU', 'U', 16, 1, b'190218123456.789')))
-    records = gpmf.parseStream(data)
-
-    assert [r.fourCC for r in records] == ['DEVC', 'DVNM', 'STRM', 'GPSF', 'GPSU']
-    assert records[3].data == 3
-    assert records[4].data == datetime(2019, 2, 18, 12, 34, 56, 789000)
-
-
-def test_parse_logs_records_at_trace_level(klv, caplog):
+def test_log_records_at_trace_level(klv, container, caplog):
+    nodes = parse(container('DEVC', klv('DVNM', 'c', 1, 5, b'Hero7'), klv('SIUN', 'c', 4, 1, b'm/s\xb2')))
     caplog.set_level(logging.DEBUG, logger='minigte')
-    gpmf.parseStream(klv('DVNM', 'c', 1, 5, b'Hero7'))
-    assert 'fourCC=DVNM' not in caplog.text
-    caplog.set_level(gpmf.TRACE, logger='minigte')
-    gpmf.parseStream(klv('DVNM', 'c', 1, 5, b'Hero7'))
-    assert 'fourCC=DVNM' in caplog.text
-
-
-def test_unknown_labels_reported_once(klv, container, caplog):
-    data = container('DEVC', klv('ZZZZ', 'c', 1, 4, b'abcd'), klv('DVNM', 'c', 1, 5, b'Hero7'),
-                     klv('ZZZZ', 'c', 1, 4, b'efgh'), klv('YYYY', 'L', 4, 1, b'\0\0\0\1'))
-    records = gpmf.parseStream(data)
-    assert [r.fourCC for r in records] == ['DEVC', 'ZZZZ', 'DVNM', 'ZZZZ', 'YYYY']
-    assert [r.levelname for r in caplog.records] == ['WARNING']
-    err = caplog.text
-    assert 'unknown telemetry labels ignored: YYYY, ZZZZ' in err
-    assert gpmf.ISSUE_URL in err
-
-
-def test_known_labels_give_no_warning(klv, caplog):
-    gpmf.parseStream(klv('DVNM', 'c', 1, 5, b'Hero7'))
+    gpmf.log_records(nodes)
     assert caplog.records == []
+    caplog.set_level(gpmf.TRACE, logger='minigte')
+    gpmf.log_records(nodes)
+    assert [r.getMessage().split()[0] for r in caplog.records] == ['fourCC=DEVC', 'fourCC=DVNM', 'fourCC=SIUN']
+    assert "data={[('Hero7',)]} raw=[48 65 72 6f 37]" in caplog.text
+    assert caplog.text.isascii()
 
 
-def test_parse_sample_file(samples_dir):
-    records = gpmf.parseStream((samples_dir / 'hero06.bin').read_bytes())
-    fourccs = {r.fourCC for r in records}
-    assert {'DEVC', 'DVNM', 'GPS5', 'GPSU', 'SCAL'} <= fourccs
-    assert next(r.data for r in records if r.fourCC == 'DVNM') == 'Hero6 Black'
+def test_log_records_reports_unknown_labels_once(klv, container, caplog):
+    gpmf.log_records(parse(container('DEVC', klv('ZZZZ', 'c', 1, 4, b'abcd'), klv('ZZZZ', 'c', 1, 4, b'efgh'),
+                                     klv('YYYY', 'L', 4, 1, b'\0\0\0\1'))))
+    assert [r.levelname for r in caplog.records] == ['WARNING']
+    assert 'unknown telemetry labels ignored: YYYY, ZZZZ' in caplog.text
+    assert gpmf.ISSUE_URL in caplog.text
+
+
+def test_log_records_accepts_labels_that_are_no_text(klv, caplog):
+    gpmf.log_records(parse(klv(b'\xd8R\x11\x05', 'c', 1, 4, b'abcd')))
+    assert caplog.records == []
 
 
 # --- GpmfFileReader ---------------------------------------------------------

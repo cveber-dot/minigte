@@ -8,8 +8,9 @@ from . import _gpmf as gpmf
 from . import _gpshelper as gpshelper
 from ._clock import to_datetime
 from ._errors import InvalidTelemetryError, NoGPSDataError
+from ._gpmftree import parse
 from ._gpshelper import GPSPoint
-from ._points import BuildGPSPoints
+from ._points import BuildGPSPoints, gps_records, select_gps
 from ._table import build_table, gps_time_stamps
 
 logger = logging.getLogger("minigte")
@@ -28,7 +29,7 @@ def _as_utc(time):
     return time
 
 
-def _write(path, text, newline=None):
+def _write(path, text, newline="\n"):
     with open(path, "w", newline=newline, encoding="utf-8") as fd:
         fd.write(text)
 
@@ -53,26 +54,26 @@ class Track:
     stats: dict[str, int]
     source: str
     # For the time stamps of to_dataframe(), which are only calculated there
-    _data: bytes = field(default=b'', repr=False, compare=False)
+    _nodes: list = field(default_factory=list, repr=False, compare=False)
     _time_shift: float = field(default=0, repr=False, compare=False)
 
     def to_gpx(self, path=None):
         """Return the track as GPX text; also write it to path, if given."""
-        text = gpshelper.generate_GPX(self.points, self.start_time, trk_name=self.device)
+        text = gpshelper.generate_GPX(self.points, self.start_time, self.device, self._time_shift)
         if path is not None:
             _write(path, text)
         return text
 
     def to_kml(self, path=None):
         """Return the track as KML text; also write it to path, if given."""
-        text = gpshelper.generate_KML(self.points)
+        text = gpshelper.generate_KML(self.points, self.device, self._time_shift)
         if path is not None:
             _write(path, text)
         return text
 
     def to_csv(self, path=None):
         """Return the track as CSV text; also write it to path, if given."""
-        text = gpshelper.generate_CSV(self.points, self.start_time, trk_name=self.device)
+        text = gpshelper.generate_CSV(self.points, self.source)
         if path is not None:
             _write(path, text, newline='')  # the text already has CSV line endings (\r\n)
         return text
@@ -111,12 +112,7 @@ class Track:
             "dop": floats("dop"),
         }).add_prefix(f"{self.source}_")
 
-        try:
-            stamps, clock = gps_time_stamps(self._data, self.source)
-        except InvalidTelemetryError as e:
-            # The points were readable, so return them without time stamps.
-            logger.warning("Warning: no time stamps: %s", e)
-            stamps, clock = [], None
+        stamps, clock = gps_time_stamps(self._nodes, self.source)
         indexes = [p._index for p in self.points]
         table.insert(0, "STMP", pd.Series([stamps[i] if i is not None and i < len(stamps) else None
                                            for i in indexes], dtype="float64"))
@@ -158,7 +154,14 @@ def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop
     if dop_limit > MAX_DOP:
         raise ValueError("dop_limit must be a real DOP such as 5, not multiplied by 100")
     raw_data = _read_raw(file, binary)
-    records = list(gpmf.parseStream(raw_data))
+    try:
+        nodes = parse(raw_data)
+    except InvalidTelemetryError as e:
+        logger.warning("Warning: %s. Only the readable part is used.", e)
+        nodes = parse(raw_data, strict=False)
+    gpmf.log_records(nodes)
+    nodes = select_gps(nodes)  # the Track keeps them: do not hold all other data in memory
+    records = gps_records(nodes)
     points, start_time, device, stats = BuildGPSPoints(
         records, skip=skip_bad_fix, skipDop=skip_high_dop,
         dopLimit=dop_limit, timeShift=time_shift)
@@ -176,7 +179,7 @@ def read_gps(file, *, binary=False, skip_bad_fix=False, skip_high_dop=False, dop
         gps_type = "GPS9" if any(r.fourCC == "GPS9" for r in records) else "GPS5"
     for p in points:
         p.time = _as_utc(p.time)
-    return Track(device, _as_utc(start_time), points, stats, gps_type, raw_data, time_shift)
+    return Track(device, _as_utc(start_time), points, stats, gps_type, nodes, time_shift)
 
 
 def read_dataframe(file, *, tags=None, binary=False, skip_bad_fix=False, skip_high_dop=False, dop_limit=20,

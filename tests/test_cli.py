@@ -167,8 +167,10 @@ def test_verbosity(hero06_bin, capsys):
     out = output()
     assert 'GPSFIX change to' in out
     assert 'Reading binary file' not in out
+    assert 'DOP change to' not in out
     out = output('-v')
     assert 'Reading binary file' in out
+    assert 'DOP change to' in out
     assert 'fourCC=' not in out
     assert 'fourCC=GPS5' in output('-vvv')
     # nothing of the previous runs is left behind

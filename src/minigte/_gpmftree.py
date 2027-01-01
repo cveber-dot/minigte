@@ -81,8 +81,13 @@ class Block:
     tsmp: int | None
 
 
-def parse(data, pos=0, end=None):
-    """Parse GPMF data (bytes) into a list of Nodes."""
+def parse(data, pos=0, end=None, strict=True):
+    """
+    Parse GPMF data (bytes) into a list of Nodes.
+
+    Entries that are longer than the data around them raise InvalidTelemetryError. With
+    strict=False, everything up to the damage is returned instead.
+    """
     end = len(data) if end is None else end
     nodes = []
     while pos + 8 <= end:
@@ -92,11 +97,16 @@ def parse(data, pos=0, end=None):
         start = pos + 8
         length = size * repeat
         if start + length > end:
+            if not strict:
+                if type_code == 0:
+                    nodes.append(Node(fourcc.decode('latin-1'), '', size, repeat,
+                                      children=parse(data, start, end, strict)))
+                break
             raise InvalidTelemetryError("Damaged telemetry: %r at offset %d is longer than the data around it"
                                         % (fourcc.decode('latin-1'), pos))
         node = Node(fourcc.decode('latin-1'), chr(type_code) if type_code else '', size, repeat)
         if type_code == 0:
-            node.children = parse(data, start, start + length)
+            node.children = parse(data, start, start + length, strict)
         else:
             node.raw = data[start:start + length]
         nodes.append(node)
@@ -207,8 +217,13 @@ def _read_stream(nodes):
 
 
 def read_blocks(data, tags=None):
+    """Like decode_blocks(), but for GPMF data (bytes)."""
+    return decode_blocks(parse(data), tags)
+
+
+def decode_blocks(nodes, tags=None):
     """
-    Decode all streams of GPMF data (bytes) and return them as a list of Blocks, in file order.
+    Decode all streams of parsed GPMF data and return them as a list of Blocks, in file order.
 
     tags limits the result to streams with these FourCCs.
     Streams without data are left out. Streams that cannot be decoded are left out
@@ -216,7 +231,7 @@ def read_blocks(data, tags=None):
     """
     blocks = []
     undecoded = set()
-    for device in parse(data):
+    for device in nodes:
         if device.fourcc != 'DEVC':
             continue
         device_id = _first_value(device.children, 'DVID')

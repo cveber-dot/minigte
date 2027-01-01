@@ -1,14 +1,16 @@
-"""Unit tests for BuildGPSPoints: KLV records -> GPS points."""
+"""Unit tests for BuildGPSPoints: GPMF data -> records -> GPS points."""
 
 from datetime import datetime, timedelta, timezone
 import logging
+import struct
 from types import SimpleNamespace
 
 import pytest
 
 from minigte import _cli as cli
 from minigte._fourCC import GPSData, GPS9Data
-from minigte._points import BuildGPSPoints
+from minigte._gpmftree import parse
+from minigte._points import BuildGPSPoints, gps_records, select_gps
 
 GPSU = datetime(2019, 2, 18, 12, 0, 0)
 SCAL5 = (10000000, 10000000, 1000, 1000, 100)
@@ -20,7 +22,7 @@ EMPTY5 = GPSData(0, 0, 0, 0, 0)
 
 
 def rec(fourcc, data):
-    """Stand-in for a parsed KLVData record."""
+    """Stand-in for a record from gps_records()."""
     return SimpleNamespace(fourCC=fourcc, data=data)
 
 
@@ -46,6 +48,35 @@ def build(records, **kwargs):
     return BuildGPSPoints(records, **kwargs)
 
 
+# --- records ----------------------------------------------------------------
+
+def records_of(klv, container, *entries):
+    other = container('STRM', klv('SCAL', 's', 2, 1, b'\0\7'), klv('ACCL', 's', 6, 1, bytes(6)))
+    data = container('DEVC', klv('DVNM', 'c', 1, 6, b'Hero7\0'), other, container('STRM', *entries))
+    return [tuple(r) for r in gps_records(select_gps(parse(data)))]
+
+
+def test_records_of_a_gps5_stream(klv, container):
+    assert records_of(klv, container, klv('TSMP', 'L', 4, 1, struct.pack('>L', 2)),
+                      klv('GPSF', 'L', 4, 1, struct.pack('>L', 3)), klv('GPSU', 'U', 16, 1, b'190218120000.000'),
+                      klv('GPSP', 'S', 2, 1, struct.pack('>H', 150)), klv('SCAL', 'l', 4, 5, struct.pack('>5l', *SCAL5)),
+                      klv('GPS5', 'l', 20, 2, struct.pack('>10l', *GPS5_A, *GPS5_B))) == [
+        ('DVNM', 'Hero7'), ('TSMP', 2), ('GPSF', 3), ('GPSU', GPSU), ('GPSP', 150), ('SCAL', SCAL5),
+        ('GPS5', [GPS5_A, GPS5_B])]
+
+
+@pytest.mark.parametrize("with_type", [True, False])
+def test_records_of_a_gps9_stream(klv, container, with_type):
+    compound = [klv('TYPE', 'c', 1, 9, b'lllllllSS')] if with_type else []
+    assert records_of(klv, container, *compound, klv('GPS9', '?', 32, 1, struct.pack('>7l2H', *gps9()))) == [
+        ('DVNM', 'Hero7'), ('GPS9', [gps9()])]
+
+
+def test_gps_record_without_data_is_one_empty_point(klv, container):
+    assert records_of(klv, container, klv('GPS5', 'l', 20, 0)) == [('DVNM', 'Hero7'), ('GPS5', [EMPTY5])]
+    assert records_of(klv, container, klv('GPS9', '?', 32, 0)) == [('DVNM', 'Hero7'), ('GPS9', [GPS9Data(*[0] * 9)])]
+
+
 # --- GPS5 -------------------------------------------------------------------
 
 def test_gps5_points_are_scaled_and_timed():
@@ -58,10 +89,15 @@ def test_gps5_points_are_scaled_and_timed():
     assert (p.latitude, p.longitude, p.elevation, p.speed) == pytest.approx((40.4, -3.7, 650.0, 5.0))
     assert p.name == 'GPS5'
     assert (p.speed3d, p.fix, p.dop) == (6.0, 3, None)
-    # GPS5 samples are spread at 18 Hz from the GPSU timestamp
+    # GPS5 samples follow the GPSU timestamp every 55 ms
     assert points[0].time == GPSU
-    assert points[1].time == GPSU + timedelta(seconds=1 / 18.0)
+    assert points[1].time == GPSU + timedelta(milliseconds=55)
     assert stats == {'ok': 2, 'badfix': 0, 'badfixskip': 0, 'empty': 0, 'baddop': 0, 'baddopskip': 0}
+
+
+def test_empty_point_does_not_shift_later_points():
+    points, _, _, _ = build(gps5_stream(GPS5_A, EMPTY5, GPS5_B))
+    assert [p.time - GPSU for p in points] == [timedelta(0), timedelta(milliseconds=110)]
 
 
 def test_empty_points_are_dropped():
@@ -108,6 +144,16 @@ def test_dop_limit_is_configurable():
 def test_device_defaults_to_unknown():
     _, _, device, _ = build([rec('SCAL', SCAL5), rec('GPSU', GPSU), rec('GPS5', [GPS5_A])])
     assert device == 'Unknown'
+
+
+def test_device_is_the_one_with_the_gps_data():
+    sensor = [rec('DVNM', 'SENSORB6')]
+    for records in (gps5_stream(GPS5_A) + sensor, sensor + gps5_stream(GPS5_A)):
+        assert build(records)[2] == 'Hero7 Black'
+
+
+def test_device_without_gps_data_is_the_first_one():
+    assert build([rec('DVNM', 'Hero7 Black'), rec('DVNM', 'SENSORB6')])[2] == 'Hero7 Black'
 
 
 def test_no_records():
@@ -167,9 +213,36 @@ def test_gpsf_change_is_reported(caplog):
 
 
 def test_gpsp_change_is_reported(caplog):
-    caplog.set_level(logging.INFO, logger='minigte')
+    caplog.set_level(logging.DEBUG, logger='minigte')
     build(gps5_stream(GPS5_A, gpsp=150))
     assert 'DOP change to 1.5 [Excellent]' in caplog.text
+
+
+def test_changes_are_reported_for_gps9(caplog):
+    caplog.set_level(logging.DEBUG, logger='minigte')
+    build(gps9_stream(gps9(), gps9(), gps9(fix=0), gps9(dop=2500)))
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ('INFO', 'GPSFIX change to 3 [lock 3D (ok)]'), ('DEBUG', 'DOP change to 1.5 [Excellent]'),
+        ('INFO', 'GPSFIX change to 0 [no lock (invalid GPS info)]'),
+        ('INFO', 'GPSFIX change to 3 [lock 3D (ok)]'), ('DEBUG', 'DOP change to 25.0 [Poor]')]
+
+
+def test_only_changes_of_gps9_are_reported_if_both_are_recorded(caplog):
+    caplog.set_level(logging.DEBUG, logger='minigte')
+    build(gps5_stream(GPS5_A, fix=2, gpsp=700) + gps9_stream(gps9()) + gps5_stream(GPS5_A, fix=2, gpsp=700))
+    assert [r.getMessage() for r in caplog.records] == [
+        'GPSFIX change to 3 [lock 3D (ok)]', 'DOP change to 1.5 [Excellent]']
+
+
+@pytest.mark.parametrize("records, reason", [
+    (gps5_stream(EMPTY5), 'empty'), (gps5_stream(GPS5_A, fix=0), 'GPSFIX==0'),
+    (gps5_stream(GPS5_A, gpsp=2500), 'DOP>limit'), (gps9_stream(gps9(fix=0)), 'GPSFIX==0'),
+    (gps9_stream(gps9(dop=2500)), 'DOP>limit')])
+def test_skipped_points_are_reported_at_level_debug(caplog, records, reason):
+    caplog.set_level(logging.DEBUG, logger='minigte')
+    build(records, skip=True, skipDop=True)
+    message, = [r for r in caplog.records if 'Skipping' in r.getMessage()]
+    assert message.levelname == 'DEBUG' and reason in message.getMessage()
 
 
 def test_unexpected_gpsf_value_does_not_crash(caplog):

@@ -9,13 +9,29 @@
 # (https://github.com/cveber-dot/minigte), a fork of gopro2gpx:
 #   - GPSPoint's default time is the creation time instead of the import time
 #   - GPSPoint holds the 3D speed, GPS fix and dilution of precision
+#   - heart rate, cadence, distance, power and temperature removed: they were always 0
+#   - times are written with 3 decimals instead of 6
+#   - KML: camera name, time and number of points instead of placeholder texts
+#   - the camera name is escaped in GPX and KML
+#   - GPX is valid according to the schema: no <fourcc_type>, no numbers with exponent
+#   - GPX: only the namespaces that are used, no empty <gpxx:TrackPointExtension/>
+#   - GPX: creator is minigte, and the track has a description
+#   - GPX has the GPS fix and DOP
+#   - CSV has the columns of the DataFrame, including 3D speed, GPS fix and DOP
+#   - DashWare CSV export removed: it was not used
 #
 
 
 from datetime import datetime
-import os
+from decimal import Decimal
 import io
 import csv
+from xml.sax.saxutils import escape
+
+from ._table import GPS_COLUMNS
+
+# GPS fix in GPX
+GPX_FIX = {0: "none", 2: "2d", 3: "3d"}
 
 
 class GPSPoint:
@@ -31,16 +47,6 @@ class GPSPoint:
         self.speed3d = speed3d
         self.fix = fix  # 0: no fix, 2: 2D, 3: 3D
         self.dop = dop  # dilution of precision, under 5 is good
-        # extensions
-        self.hr = 0
-        self.cad = 0
-        self.cadence = 0
-        self.temperature = 0
-        self.atemp = 0
-        self.power = 0
-        self.distance = 0
-        self.left_pedal_smoothness = 0
-        self.left_torque_effectiveness = 0
         self.name = name
         # number of the GPS sample in the file, counting skipped ones; None if unknown
         self._index = None
@@ -52,17 +58,9 @@ def UTCTime(timedata):
     # should be formatted to 2014-05-30T20:11:17.200Z
     #
 
-    return timedata.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # The cameras record no more than milliseconds.
+    return timedata.strftime("%Y-%m-%dT%H:%M:%S") + ".%03dZ" % (timedata.microsecond // 1000)
 
-def CSVTime(timedata):
-    #
-    # time comes: 2014-05-30 20:11:27.200
-    # should be formatted to 2014/05/30 20:11:17.200
-    # NEEDS TO BE FIXED, DOESNT PRODUCE SAME TIME AS DASHWARE FROM GPX
-    #
-    csvtime = timedata.strftime("%Y/%m/%d %H:%M:%S.%f")
-    csvtime = csvtime[:-3]
-    return csvtime
 
 def _prioritize_gps9(points):
     """
@@ -82,49 +80,49 @@ def _prioritize_gps9(points):
     # Si no hay puntos GPS9 o el filtrado no dejó puntos, devolver todos los puntos originales
     return points
 
-def generate_CSV(points, start_time=None, trk_name="exercise"):
+def generate_CSV(points, source="GPS9"):
+    """
+    The columns are those of Track.to_dataframe(), without STMP and datetime.
+
+    source is the GPS record type for the column names if there are no points.
+    """
     # Priorizar puntos GPS9 sobre GPS5
     filtered_points = _prioritize_gps9(points)
-    
+    if filtered_points:
+        source = filtered_points[0].name
+
     output = io.StringIO()
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-
-    header = [
-        "latitude",
-        "longitude",
-        "elevation",
-        "time",
-        "hr",
-        "name",
-        "cadence",
-        "speed",
-        "distance",
-        "power",
-        "temperature"
-    ]
-
-    writer.writerow(header)
-
+    writer.writerow([f"{source}_{column}" for column in GPS_COLUMNS])
     for p in filtered_points:
-        data =  [
-            p.latitude,
-            p.longitude,
-            p.elevation,
-            UTCTime(p.time),
-            p.hr,
-            p.name,
-            p.cadence,
-            p.speed,
-            p.distance,
-            p.power,
-            p.temperature
-        ]
-        writer.writerow(data)
+        writer.writerow([UTCTime(p.time) if column == "time" else getattr(p, column) for column in GPS_COLUMNS])
     return output.getvalue()
 
-def generate_GPX(points, start_time=None, trk_name="exercise"):
+def _track_texts(points, device, time_shift):
+    """Return name, summary and source of a track for the headers of GPX and KML."""
+    if not points:
+        return device, "No GPS points.", f"Recorded with {device}"
+    start, end = points[0].time, points[-1].time
+    # Shifted times may be local times.
+    utc = "" if time_shift else " UTC"
+    name = f"{device}, {start:%Y-%m-%d %H:%M}{utc}"
+    end_text = f"{end:%H:%M:%S}" if end.date() == start.date() else f"{end:%Y-%m-%d %H:%M:%S}"
+    count = "1 GPS point" if len(points) == 1 else f"{len(points)} GPS points"
+    source = f"Recorded with {device}" + (f" ({points[0].name})" if points[0].name else "")
+    return name, f"{count}, {start:%Y-%m-%d %H:%M:%S} to {end_text}{utc}.", source
+
+
+def _decimal(value):
+    """Write a number without exponent: XML Schema does not allow 5e-05 in a decimal."""
+    text = str(value)
+    return format(Decimal(text), 'f') if 'e' in text else text
+
+
+def generate_GPX(points, start_time=None, device="Unknown", time_shift=0):
     """
     Creates a GPX in 1.1 Format
+
+    device and time_shift (seconds, already added to the points) are only used for the texts.
     """
     # Priorizar puntos GPS9 sobre GPS5
     filtered_points = _prioritize_gps9(points)
@@ -137,32 +135,20 @@ def generate_GPX(points, start_time=None, trk_name="exercise"):
 
     xml  = '<?xml version="1.0" encoding="UTF-8"?>\n'
     gpx_attr = [
-                'xmlns="http://www.topografix.com/GPX/1/1"' ,
-                'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' ,
-                'xmlns:wptx1="http://www.garmin.com/xmlschemas/WaypointExtension/v1"' ,
-                'xmlns:gpxtrx="http://www.garmin.com/xmlschemas/GpxExtensions/v3"' ,
-                'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2"' ,
-                'xmlns:gpxx="http://www.garmin.com/xmlschemas/GpxExtensions/v3"' ,
-                'xmlns:trp="http://www.garmin.com/xmlschemas/TripExtensions/v1"' ,
-                'xmlns:adv="http://www.garmin.com/xmlschemas/AdventuresExtensions/v1"' ,
-                'xmlns:prs="http://www.garmin.com/xmlschemas/PressureExtension/v1"' ,
-                'xmlns:tmd="http://www.garmin.com/xmlschemas/TripMetaDataExtensions/v1"' ,
-                'xmlns:vptm="http://www.garmin.com/xmlschemas/ViaPointTransportationModeExtensions/v1"' ,
-                'xmlns:ctx="http://www.garmin.com/xmlschemas/CreationTimeExtension/v1"' ,
-                'xmlns:gpxacc="http://www.garmin.com/xmlschemas/AccelerationExtension/v1"',
-        'xmlns:gpxpx="http://www.garmin.com/xmlschemas/PowerExtension/v1"',
-        'xmlns:vidx1="http://www.garmin.com/xmlschemas/VideoExtension/v1"',
-
-                'creator="Garmin Desktop App"' ,
-                'version="1.1"' ,
-                'xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd http://www.garmin.com/xmlschemas/WaypointExtension/v1 http://www8.garmin.com/xmlschemas/WaypointExtensionv1.xsd http://www.garmin.com/xmlschemas/TrackPointExtension/v2 http://www.garmin.com/xmlschemas/TrackPointExtensionv2.xsd http://www.garmin.com/xmlschemas/GpxExtensions/v3 http://www8.garmin.com/xmlschemas/GpxExtensionsv3.xsd http://www.garmin.com/xmlschemas/ActivityExtension/v1 http://www8.garmin.com/xmlschemas/ActivityExtensionv1.xsd http://www.garmin.com/xmlschemas/AdventuresExtensions/v1 http://www8.garmin.com/xmlschemas/AdventuresExtensionv1.xsd http://www.garmin.com/xmlschemas/PressureExtension/v1 http://www.garmin.com/xmlschemas/PressureExtensionv1.xsd http://www.garmin.com/xmlschemas/TripExtensions/v1 http://www.garmin.com/xmlschemas/TripExtensionsv1.xsd http://www.garmin.com/xmlschemas/TripMetaDataExtensions/v1 http://www.garmin.com/xmlschemas/TripMetaDataExtensionsv1.xsd http://www.garmin.com/xmlschemas/ViaPointTransportationModeExtensions/v1 http://www.garmin.com/xmlschemas/ViaPointTransportationModeExtensionsv1.xsd http://www.garmin.com/xmlschemas/CreationTimeExtension/v1 http://www.garmin.com/xmlschemas/CreationTimeExtensionsv1.xsd http://www.garmin.com/xmlschemas/AccelerationExtension/v1 http://www.garmin.com/xmlschemas/AccelerationExtensionv1.xsd http://www.garmin.com/xmlschemas/PowerExtension/v1 http://www.garmin.com/xmlschemas/PowerExtensionv1.xsd http://www.garmin.com/xmlschemas/VideoExtension/v1 http://www.garmin.com/xmlschemas/VideoExtensionv1.xsd"'
-                ]
+        'xmlns="http://www.topografix.com/GPX/1/1"',
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"',
+        'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2"',
+        'creator="minigte"',
+        'version="1.1"',
+        # pairs of namespace and schema
+        'xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd'
+        ' http://www.garmin.com/xmlschemas/TrackPointExtension/v2'
+        ' http://www8.garmin.com/xmlschemas/TrackPointExtensionv2.xsd"',
+    ]
 
   	# BASECAMP:
-  	# - doesn't support hr=0
   	# - doesn't support tags:
   	# <gpxtpx:speed>1.0</gpxtpx:speed>
-    # <gpxtpx:distance>0</gpxtpx:distance>
 
     xml += "<gpx " + " ".join(gpx_attr) + ">\n"
 
@@ -170,7 +156,9 @@ def generate_GPX(points, start_time=None, trk_name="exercise"):
     xml += "  <time>%s</time>\n" % UTCTime(start_time)
     xml += "</metadata>\n"
     xml += "<trk>\n"
-    xml += "  <name>%s</name>\n" % trk_name
+    name, summary, source = _track_texts(filtered_points, device, time_shift)
+    xml += "  <name>%s</name>\n" % escape(name)
+    xml += "  <desc>%s</desc>\n" % escape(f"{summary} {source}. Created with minigte.")
     xml += "<trkseg>\n"
 
     #
@@ -184,26 +172,20 @@ def generate_GPX(points, start_time=None, trk_name="exercise"):
     #  </trkpt>
 
     for p in filtered_points:
-        hr = p.hr
-        cadence = p.cad
         speed = p.speed
-        distance = p.distance
-        fourcc_type = p.name
 
-        pts  = '	<trkpt lat="%s" lon="%s">\n' % (p.latitude, p.longitude)
-        pts += '		<fourcc_type>%s</fourcc_type>\n' % fourcc_type
-        pts += '		<ele>%s</ele>\n' % p.elevation
+        pts  = '	<trkpt lat="%s" lon="%s">\n' % (_decimal(p.latitude), _decimal(p.longitude))
+        pts += '		<ele>%s</ele>\n' % _decimal(p.elevation)
         pts += '		<time>%s</time>\n' % UTCTime(p.time)
+        if p.fix in GPX_FIX:
+            pts += '		<fix>%s</fix>\n' % GPX_FIX[p.fix]
+        if p.dop is not None:
+            # GoPro does not tell which DOP it is: most likely the one of the position.
+            pts += '		<pdop>%s</pdop>\n' % _decimal(p.dop)
         pts += '		<extensions>\n'
         pts += '		<gpxtpx:TrackPointExtension>\n'
-        pts += '		    <gpxtpx:hr>%s</gpxtpx:hr>\n' % hr
-        pts += '		    <gpxtpx:cad>%s</gpxtpx:cad>\n' % cadence
         pts += '		    <gpxtpx:speed>%s</gpxtpx:speed>\n' % speed
-        pts += '		    <gpxtpx:distance>%s</gpxtpx:distance>\n' % distance
         pts += '		   </gpxtpx:TrackPointExtension>\n'
-        pts += '		<gpxx:TrackPointExtension/>\n' ## new
-    	#pts += '        <power>%s</power>\n' % power
-    	#pts += '        <<gpxtpx:temp>%s</temp>\n'   % temperature
         pts += '		</extensions>\n'
         pts += '	</trkpt>\n'
 
@@ -217,8 +199,10 @@ def generate_GPX(points, start_time=None, trk_name="exercise"):
 
 
 
-def generate_KML(gps_points):
+def generate_KML(gps_points, device="Unknown", time_shift=0):
     """
+    device and time_shift (seconds, already added to the points) are only used for the texts.
+
     use this for color
     http://www.zonums.com/gmaps/kml_color/
     """
@@ -227,8 +211,8 @@ def generate_KML(gps_points):
 
     kml_template = """<?xml version="1.0" encoding="UTF-8"?>
     <kml xmlns="http://www.opengis.net/kml/2.2"> <Document>
-    <name>Demo</name>
-    <description>Description Demo</description>
+    <name>%s</name>
+    <description>%s</description>
     <Style id="yellowLineGreenPoly">
         <LineStyle>
             <color>FF1400BE</color>
@@ -239,8 +223,8 @@ def generate_KML(gps_points):
         </PolyStyle>
     </Style>
     <Placemark>
-        <name>Track Title</name>
-        <description>Track Description</description>
+        <name>GPS track</name>
+        <description>%s</description>
         <styleUrl>#yellowLineGreenPoly</styleUrl>
         <LineString>
             <extrude>1</extrude>
@@ -262,24 +246,6 @@ def generate_KML(gps_points):
         lines.append(s)
 
     coords = '\n'.join(lines)
-    kml = kml_template % coords
+    name, summary, source = _track_texts(filtered_points, device, time_shift)
+    kml = kml_template % (escape(name), escape(f"{summary} Created with minigte."), escape(source), coords)
     return kml
-
-
-def generate_CSV_DashWare(gps_points):
-    # Priorizar puntos GPS9 sobre GPS5
-    filtered_points = _prioritize_gps9(gps_points)
-    
-    csv_template = """DashWare GPX CSV File
-Time,Latitude,Longitude,Elevation,AirTemp,HeartRate,Cadence,Power,Roll,Pitch
-%s"""
-
-
-    lines = []
-    for p in filtered_points:
-        s = "%s,%s,%s,%s,%s" % (CSVTime(p.time), p.latitude, p.longitude, p.elevation, ',,,,,')
-        lines.append(s)
-
-    coords = os.linesep.join(lines)
-    csv = csv_template % coords
-    return(csv)

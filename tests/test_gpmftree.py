@@ -8,7 +8,7 @@ import struct
 import pytest
 
 import minigte
-from minigte import _gpmf as gpmf, _gpmftree as gpmftree
+from minigte import _gpmftree as gpmftree
 from minigte._gpmftree import Node, decode, parse, read_blocks
 
 
@@ -54,10 +54,23 @@ def test_damaged_telemetry(klv):
         parse(klv('ABCD', 'L', 4, 2, bytes(8))[:-4])
 
 
+def test_damaged_telemetry_is_read_up_to_the_damage(klv, container):
+    data = container('DEVC', klv('ABCD', 'B', 1, 4, b'1234'), klv('EFGH', 'L', 4, 2, bytes(8)))[:-4]
+    device, = parse(data, strict=False)
+    assert [(n.fourcc, n.raw) for n in device.children] == [('ABCD', b'1234')]
+
+
 @pytest.mark.parametrize("sample", SAMPLES)
-def test_parse_finds_the_same_entries_as_the_old_parser(samples_dir, sample):
+def test_parse_finds_all_entries(samples_dir, sample):
+    """Compare with a flat walk through the file, which ignores the length of the containers."""
     data = (samples_dir / f'{sample}.bin').read_bytes()
-    assert [n.fourcc for n in walk(parse(data))] == [r.fourCC for r in gpmf.parseStream(data)]
+    expected = []
+    pos = 0
+    while pos < len(data):
+        fourcc, type_code, size, repeat = struct.unpack_from('>4sBBH', data, pos)
+        expected.append(fourcc.decode('latin-1'))
+        pos += 8 + (-(-size * repeat // 4) * 4 if type_code else 0)
+    assert [n.fourcc for n in walk(parse(data))] == expected
 
 
 # --- decode -----------------------------------------------------------------------

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <kml xmlns="http://www.opengis.net/kml/2.2"> <Document>
-    <name>Demo</name>
-    <description>Description Demo</description>
+    <name>Camera, 2017-04-17 17:31 UTC</name>
+    <description>618 GPS points, 2017-04-17 17:31:03 to 17:31:36 UTC. Created with minigte.</description>
     <Style id="yellowLineGreenPoly">
         <LineStyle>
             <color>FF1400BE</color>
@@ -12,8 +12,8 @@
         </PolyStyle>
     </Style>
     <Placemark>
-        <name>Track Title</name>
-        <description>Track Description</description>
+        <name>GPS track</name>
+        <description>Recorded with Camera (GPS5)</description>
         <styleUrl>#yellowLineGreenPoly</styleUrl>
         <LineString>
             <extrude>1</extrude>
