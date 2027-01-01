@@ -335,7 +335,7 @@ t_i = \frac{1}{10^6}\left(\mathrm{STMP}_k + i \cdot \frac{\mathrm{STMP}_{k+1} - 
 The `STMP` of single GPS points is not exact:
 
 - It has a jitter, often in steps of about 100 ms.
-- The first and the last point of a recording are often 300 to 400 ms off, even with a good fix and DOP.
+- At the start and end of a recording, the first and the last GPS point are often 300 to 400 ms off, even with a good fix and DOP. This is not related to a loss of reception, e.g. in a tunnel.
 - The images are not affected: their `STMP` are evenly spaced in the stationary time lapses.
 
 ## 7. Data types
