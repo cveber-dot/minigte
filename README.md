@@ -1,17 +1,12 @@
 
 # About minigte
-minigte (Mini GoPro Telemetry Extractor) is a Python script that parses a GoPro gpmd stream and extracts the telemetry data into output files.
+minigte (Mini GoPro Telemetry Extractor) is a Python script that parses a GoPro gpmd stream and extracts the telemetry data into output files. It reads the MP4 files directly, no external tools such as FFmpeg are needed.
 
-Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Mission 1.
-
-# Dependencies
-
-* [Python](https://www.python.org/downloads/) 3.12 or newer (no external tools such as FFmpeg needed)
-* [pandas](https://pandas.pydata.org/) 2.2 or newer (installed automatically by pip)
-* [pip](https://pip.pypa.io/); 25.1 or newer only for installing the dev tools with `--group dev`
-* Valid MP4 with GPS data inside. Record something with your cam.
+Tested against MP4 files created from GoPro HERO11 Black, HERO13 Black and Mission 1. GPX, KML and CSV export requires a video with GPS data.
 
 # Installation
+
+Requires Python 3.12 or newer. pandas is installed automatically.
 
 1. Install minigte from [PyPI](https://pypi.org/project/minigte/), or upgrade an existing installation to the latest version:
 
@@ -81,8 +76,11 @@ options:
 * `file`: GoPro MP4 file, or binary file with the gpmd dump (with `-b`). Only one file is accepted.
   The output files are written in the same directory, using the input filename with its suffix stripped:
   `GH010159.MP4` produces `GH010159.kml`, `GH010159.gpx` and `GH010159.csv`.
+  * CSV has the GPS columns of the [DataFrame](#python-api), e.g. `GPS9_latitude`, but not `STMP` and `datetime`.
+  * GPX has position, elevation, time, speed, GPS fix and dilution of precision (`<pdop>`) of every point.
+  * KML has the route only, without the time and quality of the points.
 * `-v`, `-vv`, `-vvv`: Verbose mode.
-  * Level 1 (`-v`) - show addition info
+  * Level 1 (`-v`) - show additional info, e.g. changes of the DOP and skipped points
   * Level 2 (`-vv`) - same as level 1
   * Level 3 (`-vvv`) - shows the low-level parsing label data
 * `-d`: dump the raw `gpmd` track of the MP4 file to `<file>.bin` (e.g. `GH010159.MP4` produces `GH010159.bin`), without creating the KML, GPX and CSV files. Cannot be combined with `-b`.
